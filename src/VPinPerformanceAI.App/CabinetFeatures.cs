@@ -256,6 +256,7 @@ internal sealed partial class MainWindow
     private void TableDetails(string path) => Page("table", Path.GetFileNameWithoutExtension(path), new (string, Action)[]
     {
         (T("Optimierungstest vorbereiten (VPX 10.8)", "Prepare optimization test (VPX 10.8)"), () => CandidateMenu(path)),
+        (T("Gespeicherte Optimierungstests", "Saved optimization tests"), () => OptimizationRuns(path)),
         (T("Benchmark-Historie", "Benchmark history"), HistoryMenu)
     }, path);
 
@@ -267,9 +268,115 @@ internal sealed partial class MainWindow
     {
         (T("Exportieren", "Export"), () =>
         {
-            try { status.Text = SafeOptimizer.Export(path, Path.Combine(CaptureWorker.DataFolder, "optimization"), candidate); }
+            try { var dir = SafeOptimizer.Export(path, Path.Combine(CaptureWorker.DataFolder, "optimization"), candidate); OptimizationRun(dir); }
             catch (Exception ex) { status.Text = ex.Message; }
         }),
         (T("Abbrechen", "Cancel"), () => CandidateMenu(path))
     }, T("Erstellt eine separate INI-Datei, Backup und Manifest. Kein automatisches Überschreiben.", "Creates a separate INI, backup and manifest. No automatic overwrite."));
+
+    private void OptimizationRuns(string table)
+    {
+        try
+        {
+            var root = Path.Combine(CaptureWorker.DataFolder, "optimization");
+            Directory.CreateDirectory(root);
+            var entries = new List<(string, Action)>();
+            foreach (var dir in Directory.EnumerateDirectories(root).OrderByDescending(Directory.GetCreationTimeUtc))
+            {
+                try
+                {
+                    var m = SafeOptimizer.ReadManifest(dir);
+                    if (string.Equals(m.Table, table, StringComparison.OrdinalIgnoreCase))
+                        entries.Add(($"{m.CreatedUtc.ToLocalTime():dd.MM HH:mm} • {m.Candidate.Name}", () => OptimizationRun(dir)));
+                }
+                catch (Exception) { }
+            }
+            Page("optimization-runs", T("Gespeicherte Optimierungstests", "Saved optimization tests"), entries);
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private void OptimizationRun(string directory)
+    {
+        try
+        {
+            var m = SafeOptimizer.ReadManifest(directory);
+            Page("optimization", m.Candidate.Name, new (string, Action)[]
+            {
+                (T("A: Originalkonfiguration messen", "A: Record original configuration"), () => ConfirmTrial(directory, false)),
+                (T("B: Grafik-Testprofil übernehmen", "B: Apply graphics test profile"), () => ConfirmApply(directory, false)),
+                (T("B: Testprofil messen", "B: Record test profile"), () => ConfirmTrial(directory, true)),
+                (T("Original aus Backup wiederherstellen", "Restore original from backup"), () => ConfirmApply(directory, true)),
+                (T("A/B-Ergebnisse vergleichen", "Compare A/B results"), () => TrialResults(directory))
+            }, T("Vorläufiger VPX-10.8-Test: nur diese Grafikoption. A/B je zweimal spielen; gleiche Bedingungen verwenden.", "Experimental VPX 10.8 test: only this graphics option. Play each A/B twice under matching conditions."));
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private void ConfirmApply(string directory, bool restore) => Page("apply-confirm",
+        restore ? T("Original wiederherstellen?", "Restore original?") : T("VPX 10.8: Grafikoption übernehmen?", "VPX 10.8: apply graphics option?"),
+        new (string, Action)[]
+        {
+            (T("VPX ist geschlossen – bestätigen", "VPX is closed – confirm"), () =>
+            {
+                try
+                {
+                    foreach (var p in System.Diagnostics.Process.GetProcesses())
+                    {
+                        using (p)
+                        {
+                            if (p.ProcessName.StartsWith("VPinballX", StringComparison.OrdinalIgnoreCase))
+                                throw new InvalidOperationException(T("VPX läuft noch.", "VPX is still running."));
+                        }
+                    }
+                    if (!Directory.Exists(settings.TableFolder)) throw new InvalidOperationException(T("Tischverzeichnis fehlt.", "Table folder missing."));
+                    SafeOptimizer.ApplyOrRestore(directory, settings.TableFolder, restore);
+                    OptimizationRun(directory);
+                    status.Text = T("Erfolgreich. Backup bleibt erhalten.", "Success. Backup retained.");
+                }
+                catch (Exception ex) { status.Text = ex.Message; }
+            }),
+            (T("Abbrechen", "Cancel"), () => OptimizationRun(directory))
+        }, T("Nur bestätigen, wenn auch alle benutzerdefinierten VPX-Prozesse geschlossen sind und der Tisch VPX 10.8 mit INI-Overrides verwendet. Globale Einstellungen bleiben unverändert.",
+               "Confirm only when all custom VPX processes are also closed and the table uses VPX 10.8 INI overrides. Global settings are unchanged."));
+
+    private void ConfirmTrial(string directory, bool candidate) => Page("trial", T("Vergleichsmessung vorbereiten", "Prepare comparison recording"),
+        new (string, Action)[]
+        {
+            (T("120 Sekunden messen / zurück zu Popper", "Record 120 seconds / return to Popper"), () =>
+            {
+                try
+                {
+                    var m = SafeOptimizer.ReadManifest(directory);
+                    string ini = Path.ChangeExtension(m.Table, ".ini");
+                    bool expectedExists = candidate || m.OriginalExists;
+                    if (File.Exists(ini) != expectedExists || (expectedExists && SafeOptimizer.Hash(File.ReadAllBytes(ini)) !=
+                        (candidate ? m.CandidateSha256 : m.OriginalSha256)))
+                        throw new IOException(T("INI entspricht nicht dem gewählten Testzustand.", "INI does not match the chosen test state."));
+                    if (!File.Exists(settings.PresentMonPath)) throw new FileNotFoundException("PresentMon missing.");
+                    CaptureWorker.Launch(120, 30, candidate ? m.Candidate.Name : "Baseline", "AB:" + Path.GetFileName(directory));
+                    Close();
+                }
+                catch (Exception ex) { status.Text = ex.Message; }
+            }),
+            (T("Abbrechen", "Cancel"), () => OptimizationRun(directory))
+        }, T("Starte innerhalb von 30 Sekunden exakt diesen Tisch in Popper. Spiele vergleichbare Situationen. Treiber, VPX-Version, Bildschirm und sonstige Optionen nicht ändern.",
+               "Launch exactly this table in Popper within 30 seconds. Play comparable situations. Keep driver, VPX version, display and other settings unchanged."));
+
+    private void TrialResults(string directory)
+    {
+        try
+        {
+            var m = SafeOptimizer.ReadManifest(directory);
+            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), m.Table, "AB:" + Path.GetFileName(directory), "present", settings.TargetHz);
+            var complete = scores.Any(s => s.Profile == "Baseline") && scores.Any(s => s.Profile == m.Candidate.Name);
+            Page("trial-results", T("A/B-Vergleich", "A/B comparison"), scores.Select(s =>
+                ($"{s.Profile} • {s.Runs}x • P99 {s.MedianP99:F2} ms • {s.MedianSlowRate:P1} {(german ? "langsam" : "slow")}",
+                 (Action)(() => status.Text = s.Profile))),
+                complete ? T("Sortiert nach Median-Anteil langsamer Frames, dann P99. Nur Messindikatoren; Unterschiede und Spielsituationen prüfen. Entscheidung bleibt beim Nutzer.",
+                    "Ranked by median slow-frame fraction, then P99. Check differences and workloads; user decides.")
+                : T("Je mindestens zwei gültige, eindeutige A/B-Messungen benötigt.", "At least two valid unambiguous runs per A/B profile required."));
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
 }
