@@ -82,7 +82,7 @@ public static class LocalLearning
         }
         return rows.Where(r => r.Table == table && r.Context == context && r.Metric == metric && r.Hz == hz
             && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10)
-            .GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Select(x => x.First()).ToArray())
+            .GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Where(x => x.Count() == 1).Select(x => x.Single()).ToArray())
             .Where(g => g.Length >= 2)
             .Select(g => new ProfileEvidence(g[0].Profile, g.Length, Median(g.Select(r => r.Metrics.P99Ms)),
                 Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples))))
