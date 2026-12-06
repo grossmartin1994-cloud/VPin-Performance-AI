@@ -45,5 +45,19 @@ try
     Require(streams.Length == 3 && streams[0].PresentIntervals.Count == 2 && streams[0].DisplayIntervals.Count == 1
         && streams[0].MissingDisplay == 1 && streams[0].Application.Contains(','), "CSV groups, quotes and missing display");
     Require(streams.Single(x => x.ProcessId == "2").InvalidPresent == 1, "Invalid present interval counted");
+    var output = Path.Combine(root, "out with spaces.csv");
+    var command = CaptureArguments.Build(output, "VPinPerformanceAI-test", 120, 15);
+    Require(command.Contains("--v1_metrics") && command.Contains("--no_track_input")
+        && command.Contains("--terminate_after_timed") && command.Contains(output)
+        && command.Contains("VPinballX64.exe"), "PresentMon arguments");
+    Require(!command.Contains("--restart_as_admin") && !command.Contains("--stop_existing_session"), "No elevation or shared session takeover");
+    var custom = CaptureArguments.Build(output, "VPinPerformanceAI-test", 60, 0, new[] { "custom.exe", "CUSTOM.exe" });
+    Require(custom.Count(x => x == "--process_name") == 1 && !custom.Contains("--delay"), "Deduplicated custom target, zero delay");
+    try { CaptureArguments.Build(output, "VPinPerformanceAI-test", 301, 0); throw new Exception("Invalid duration accepted"); }
+    catch (ArgumentOutOfRangeException) { Console.WriteLine("PASS: reject excessive duration"); }
+    try { CaptureArguments.Build(output, "shared-session", 60, 0); throw new Exception("Shared session accepted"); }
+    catch (ArgumentException) { Console.WriteLine("PASS: reject shared session name"); }
+    try { CaptureArguments.Build(output, "VPinPerformanceAI-test", 60, 0, new[] { "../other.exe" }); throw new Exception("Invalid target accepted"); }
+    catch (ArgumentException) { Console.WriteLine("PASS: reject path as process name"); }
 }
 finally { Directory.Delete(root, recursive: true); }
