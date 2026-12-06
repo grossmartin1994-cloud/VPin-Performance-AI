@@ -29,7 +29,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
         try { Observe(); } catch (Exception) { }
         try
         {
-            ReadNewLines();
+            if (!ReadNewLines()) return;
             WriteJson(SnapshotFile, new LiveSnapshot(captureId, DateTimeOffset.UtcNow,
                 rolling.Select(x => new LiveStream(x.Key.Name, x.Key.Pid, x.Key.Swap, x.Value.ToArray())).ToArray()));
         }
@@ -83,20 +83,21 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string command, out int count);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr address);
 
-    private void ReadNewLines()
+    private bool ReadNewLines()
     {
-        if (!File.Exists(csv)) return;
+        if (!File.Exists(csv)) return false;
         using var stream = new FileStream(csv, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         if (stream.Length < offset) { offset = 0; header = null; rolling.Clear(); }
         stream.Position = offset;
         // Bound work each tick; leave an incomplete final line for the next tick.
         var bytes = new byte[(int)Math.Min(stream.Length - offset, 1024 * 1024)];
         int read = stream.Read(bytes, 0, bytes.Length);
-        if (read == 0) return;
+        if (read == 0) return false;
         int last = Array.LastIndexOf(bytes, (byte)10, read - 1, read);
-        if (last < 0) return;
+        if (last < 0) return false;
         offset += last + 1;
         var lines = System.Text.Encoding.UTF8.GetString(bytes, 0, last + 1).Split('\n');
+        bool updated = false;
         foreach (var line in lines)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
@@ -112,7 +113,9 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
             var key = (row[a], row[p], row[s]);
             if (!rolling.TryGetValue(key, out var q)) rolling[key] = q = new Queue<double>();
             q.Enqueue(ms); while (q.Count > 240) q.Dequeue();
+            updated = true;
         }
+        return updated;
     }
 
     internal void Persist(string completedCsv, string profile, string context, double hz)
