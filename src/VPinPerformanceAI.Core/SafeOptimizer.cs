@@ -4,6 +4,8 @@ using System.Text;
 namespace VPinPerformanceAI.Core;
 
 public sealed record OptimizationCandidate(string Name, string Key, string Value, string Description);
+public sealed record OptimizationManifest(string Table, bool OriginalExists, string OriginalSha256, string CandidateSha256,
+    OptimizationCandidate Candidate, DateTimeOffset CreatedUtc);
 public static class SafeOptimizer
 {
     // VPX 10.8 table override experiment; only allowlisted graphics options.
@@ -43,7 +45,7 @@ public static class SafeOptimizer
     }
 
     public static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
-    // Export only. Never write to a live VPX table or the global configuration.
+    // Export first. Application of a candidate is separate, explicit, hash-guarded and reversible.
     public static string Export(string table, string outputDirectory, OptimizationCandidate candidate)
     {
         if (!Path.IsPathFullyQualified(table) || !File.Exists(table) || !Path.GetExtension(table).Equals(".vpx", StringComparison.OrdinalIgnoreCase))
@@ -53,15 +55,68 @@ public static class SafeOptimizer
         var utf8 = new UTF8Encoding(false, true);
         string text = utf8.GetString(original).TrimStart('\uFEFF');
         var preview = BuildPreview(text, candidate);
+        byte[] previewBytes = utf8.GetBytes(preview);
+        if (original.AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
+            previewBytes = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(previewBytes).ToArray();
         var dir = Path.Combine(outputDirectory, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         File.WriteAllBytes(Path.Combine(dir, "original.ini.backup"), original);
-        File.WriteAllText(Path.Combine(dir, "candidate.ini"), preview, utf8);
-        File.WriteAllText(Path.Combine(dir, "manifest.json"), System.Text.Json.JsonSerializer.Serialize(new
-        {
-            Table = table, OriginalExists = File.Exists(ini), OriginalSha256 = Hash(original),
-            Candidate = candidate, CreatedUtc = DateTimeOffset.UtcNow
-        }));
+        File.WriteAllBytes(Path.Combine(dir, "candidate.ini"), previewBytes);
+        File.WriteAllText(Path.Combine(dir, "manifest.json"), System.Text.Json.JsonSerializer.Serialize(
+            new OptimizationManifest(table, File.Exists(ini), Hash(original), Hash(previewBytes), candidate, DateTimeOffset.UtcNow)));
         return dir;
+    }
+
+    public static OptimizationManifest ReadManifest(string directory) =>
+        System.Text.Json.JsonSerializer.Deserialize<OptimizationManifest>(File.ReadAllText(Path.Combine(directory, "manifest.json")))
+        ?? throw new InvalidDataException("Invalid optimization manifest.");
+
+    public static void ApplyOrRestore(string directory, string tableRoot, bool restore)
+    {
+        var m = ReadManifest(directory);
+        if (!Candidates.Contains(m.Candidate)) throw new InvalidDataException("Unknown graphics candidate.");
+        string table = Path.GetFullPath(m.Table);
+        string root = Path.GetFullPath(tableRoot);
+        string relative = Path.GetRelativePath(root, table);
+        if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar) || Path.IsPathRooted(relative)
+            || !File.Exists(table) || !Path.GetExtension(table).Equals(".vpx", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Table is outside the selected table directory.");
+        string ini = Path.ChangeExtension(table, ".ini");
+        if (Path.GetFileName(ini).Equals("VPinballX.ini", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Global configuration is not supported.");
+        for (var parent = new DirectoryInfo(Path.GetDirectoryName(table)!); parent is not null; parent = parent.Parent)
+            if (parent.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Linked directories are not supported.");
+        if (File.GetAttributes(table).HasFlag(FileAttributes.ReparsePoint)
+            || (File.Exists(ini) && File.GetAttributes(ini).HasFlag(FileAttributes.ReparsePoint)))
+            throw new IOException("Linked files are not supported.");
+        var original = File.ReadAllBytes(Path.Combine(directory, "original.ini.backup"));
+        var candidate = File.ReadAllBytes(Path.Combine(directory, "candidate.ini"));
+        if (Hash(original) != m.OriginalSha256 || Hash(candidate) != m.CandidateSha256)
+            throw new InvalidDataException("Backup or candidate checksum mismatch.");
+        var utf8 = new UTF8Encoding(false, true);
+        var expected = BuildPreview(utf8.GetString(original).TrimStart('\uFEFF'), m.Candidate);
+        if (utf8.GetString(candidate).TrimStart('\uFEFF') != expected)
+            throw new InvalidDataException("Candidate includes unauthorized changes.");
+        var exists = File.Exists(ini);
+        string expectedHash = restore ? m.CandidateSha256 : m.OriginalSha256;
+        bool expectedExists = restore || m.OriginalExists;
+        if (exists != expectedExists || (exists && Hash(File.ReadAllBytes(ini)) != expectedHash))
+            throw new IOException("Current INI changed; refusing to overwrite. Keep the backup and resolve manually.");
+        if (restore && !m.OriginalExists)
+        {
+            File.Delete(ini);
+            return;
+        }
+        var temp = ini + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                file.Write(restore ? original : candidate); file.Flush(flushToDisk: true);
+            }
+            if (exists) File.Replace(temp, ini, null);
+            else File.Move(temp, ini);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }
