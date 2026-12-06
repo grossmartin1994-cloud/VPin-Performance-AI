@@ -123,6 +123,7 @@ internal sealed class MainWindow : Window
     {
         (T("Systemübersicht", "System overview"), ShowHardware),
         (T("Tischverwaltung", "Table library"), ShowTables),
+        (T("Performance-CSV auswerten", "Analyze performance CSV"), CsvMenu),
         (T("Tischverzeichnis", "Table directory"), FolderMenu),
         (T("Cabinet-Buttons konfigurieren", "Configure cabinet buttons"), StartMapping),
         (T("Playfield zuordnen", "Assign playfield"), DisplayMenu),
@@ -252,9 +253,72 @@ internal sealed class MainWindow : Window
         finally { scanCancellation = null; busy = false; }
     }
 
+    private void CsvMenu()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VPinPerformanceAI", "captures");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var entries = Directory.EnumerateFiles(dir, "*.csv").OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .Select(p => (Path.GetFileName(p), (Action)(() => RefreshMenu(p)))).ToList();
+            if (!cabinet) entries.Insert(0, (T("CSV-Datei auswählen", "Choose CSV file"), () =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "CSV (*.csv)|*.csv", CheckFileExists = true };
+                if (dialog.ShowDialog(this) == true) RefreshMenu(dialog.FileName);
+            }));
+            Page("csv", T("PresentMon-Messdatei", "PresentMon capture file"), entries, dir);
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private void RefreshMenu(string path) => Page("refresh", T("Ziel-Bildwiederholrate", "Target refresh rate"),
+        new[] { 60, 75, 100, 120, 144, 165, 180, 200, 240 }.Select(hz => ($"{hz} Hz", (Action)(() => ReadCapture(path, hz)))));
+
+    private async void ReadCapture(string path, double hz)
+    {
+        busy = true;
+        using var cts = new CancellationTokenSource(); scanCancellation = cts;
+        Page("csv", T("Messdatei wird gelesen…", "Reading capture…"), Array.Empty<(string, Action)>());
+        try
+        {
+            var streams = await Task.Run(() => PresentMonCsv.Read(path, cts.Token), cts.Token);
+            Page("streams", T("Prozess / Swapchain auswählen", "Select process / swapchain"),
+                streams.Select(s => ($"{s.Application} • PID {s.ProcessId} • {s.SwapChain} • {s.PresentIntervals.Count}", (Action)(() => MetricMenu(s, hz)))),
+                T("Playfield-Swapchain manuell wählen; Zuordnung nicht automatisch geprüft.", "Choose the playfield swapchain manually; mapping is not automatically verified."));
+        }
+        catch (OperationCanceledException) { Home(); }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally { scanCancellation = null; busy = false; }
+    }
+
+    private void MetricMenu(FrameStream stream, double hz) => Page("metrics", T("Messart auswählen", "Choose metric"), new (string, Action)[]
+    {
+        (T("Present-Aufrufe", "Present calls"), () => ShowMetrics(stream.PresentIntervals, stream.InvalidPresent, hz, T("Present-Aufrufe", "Present calls"))),
+        (T("Angezeigte Frames", "Displayed frames"), () => ShowMetrics(stream.DisplayIntervals, stream.MissingDisplay, hz, T("Angezeigte Frames", "Displayed frames")))
+    });
+
+    private void ShowMetrics(IReadOnlyList<double> samples, int excluded, double hz, string metric)
+    {
+        if (samples.Count == 0) { status.Text = T("Keine gültigen Messwerte.", "No valid samples."); return; }
+        var m = FrameAnalysis.Calculate(samples, hz);
+        var lines = new[]
+        {
+            $"{T("Durchschnitt", "Average")}: {m.AverageFps:F2} FPS",
+            $"1% Low: {m.OnePercentLowFps:F2} FPS",
+            $"P50: {m.MedianMs:F2} ms",
+            $"P95: {m.P95Ms:F2} ms",
+            $"P99: {m.P99Ms:F2} ms",
+            $"{T("Langsame Frames", "Slow frames")} > {m.SlowThresholdMs:F2} ms: {m.SlowFrames}",
+            $"{T("Gültige Intervalle", "Valid intervals")}: {m.Samples}",
+            $"{T("Ausgeschlossene / fehlende Intervalle", "Excluded / missing intervals")}: {excluded}"
+        };
+        Page("results", $"{metric} • {hz} Hz", lines.Select(s => (s, (Action)(() => status.Text = s))),
+            T("Importierte Messung, kein Live-Benchmark. Langsame Frames sind kein Nachweis eines Engpasses.", "Imported capture, not a live benchmark. Slow frames do not prove a bottleneck."));
+    }
+
     private void Help() => Page("help", T("Entwicklungsstand 0.1", "Development status 0.1"), new (string, Action)[]
     {
         (T("Lokale Daten • Keine Cloud", "Local data • No cloud"), () => status.Text = T("Keine Community-Datenbank.", "No community database.")),
-        (T("FPS / Benchmarks / Optimierung: in Entwicklung", "FPS / benchmarks / optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
+        (T("Live-FPS / automatische Optimierung: in Entwicklung", "Live FPS / automatic optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
     });
 }
