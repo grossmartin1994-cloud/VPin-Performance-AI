@@ -118,7 +118,11 @@ internal static class CaptureWorker
             WriteStatus("Capture failed / Messung fehlgeschlagen: " + ex.Message);
             return 1;
         }
-        finally { process?.Dispose(); }
+        finally
+        {
+            process?.Dispose();
+            try { File.Delete(Path.Combine(DataFolder, "live.json")); } catch (Exception) { }
+        }
     }
 
     private static ProcessStartInfo NewStart(string executable, IEnumerable<string> args)
