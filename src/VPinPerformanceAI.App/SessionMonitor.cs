@@ -43,7 +43,9 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
 
     private void Observe()
     {
-        using var query = new ManagementObjectSearcher("SELECT Name, ProcessId, CommandLine FROM Win32_Process");
+        // Targets are validated executable names; escape WQL string literals.
+        var where = string.Join(" OR ", targetNames.Select(n => "Name = '" + n.Replace("'", "\\'") + "'"));
+        using var query = new ManagementObjectSearcher("SELECT Name, ProcessId, CommandLine FROM Win32_Process WHERE " + where);
         using var results = query.Get();
         foreach (ManagementObject row in results)
         {
