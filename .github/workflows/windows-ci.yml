@@ -1,6 +1,15 @@
 name: Windows build and tests
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/windows-ci.yml'
   workflow_dispatch:
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
