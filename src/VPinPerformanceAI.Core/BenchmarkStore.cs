@@ -57,10 +57,10 @@ public static class PerformanceAdvisor
         var budget = 1000 / hz;
         var result = new List<Advice>();
         if (m.Samples < hz * 10)
-            result.Add(new("short", "Messung kurz: mindestens 10 Sekunden gültige Intervalle erfassen.", "Short sample: record at least ten seconds of valid intervals."));
+            result.Add(new("short", "Wenige Messintervalle: längeren, vergleichbaren Test durchführen.", "Few measured intervals: record a longer comparable test."));
         if (m.AverageFps < hz * .95)
             result.Add(new("fps", "Durchschnitt unter Ziel. CPU/GPU-Auslastung und Synchronisation prüfen; Ursache noch unbekannt.", "Average below target. Inspect CPU/GPU usage and synchronization; cause unknown."));
-        if (m.P99Ms > budget * 1.5 || m.SlowFrames > m.Samples * .01)
+        if (m.P99Ms > budget * 1.5 || m.SlowFrames >= m.Samples * .01)
             result.Add(new("stutter", "Langsame Frames erkannt. Vergleichstest mit einer Grafikoption, z.B. AO, durchführen.", "Slow frames detected. Compare one graphics option, e.g. AO."));
         if (result.Count == 0)
             result.Add(new("stable", "Gemessene Intervalle nahe Ziel; keine sichere Aussage zur Eingabelatenz.", "Measured intervals near target; no conclusion about input latency."));
