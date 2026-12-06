@@ -6,6 +6,7 @@ public sealed record LocalSettings
 {
     public string Language { get; init; } = "";
     public string TableFolder { get; init; } = "";
+    public string PresentMonPath { get; init; } = "";
     public string PlayfieldDevice { get; init; } = "";
     public string Previous { get; init; } = "LeftShift";
     public string Next { get; init; } = "RightShift";
