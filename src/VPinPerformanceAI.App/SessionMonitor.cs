@@ -43,7 +43,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
 
     private void Observe()
     {
-        using var query = new ManagementObjectSearcher("SELECT Name, ProcessId, CommandLine, ExecutablePath FROM Win32_Process WHERE Name LIKE 'VPinballX%'");
+        using var query = new ManagementObjectSearcher("SELECT Name, ProcessId, CommandLine FROM Win32_Process");
         using var results = query.Get();
         foreach (ManagementObject row in results)
         {
@@ -90,6 +90,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
         // Bound work each tick; leave an incomplete final line for the next tick.
         var bytes = new byte[(int)Math.Min(stream.Length - offset, 1024 * 1024)];
         int read = stream.Read(bytes, 0, bytes.Length);
+        if (read == 0) return;
         int last = Array.LastIndexOf(bytes, (byte)10, read - 1, read);
         if (last < 0) return;
         offset += last + 1;
