@@ -1,0 +1,91 @@
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
+
+namespace VPinPerformanceAI.Core;
+
+public sealed record BenchmarkRow(string Id, string Capture, string Table, string Context, string Profile,
+    string Stream, string Metric, double Hz, FrameMetrics Metrics, DateTimeOffset RecordedAt);
+
+public sealed class BenchmarkStore(string file)
+{
+    private SqliteConnection Open()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file }.ToString());
+        connection.Open();
+        using var schema = connection.CreateCommand();
+        schema.CommandText = """
+            CREATE TABLE IF NOT EXISTS benchmarks (
+                id TEXT PRIMARY KEY, table_path TEXT NOT NULL, context_key TEXT NOT NULL,
+                recorded_at TEXT NOT NULL, payload TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_benchmarks_table ON benchmarks(table_path, context_key);
+            """;
+        try { schema.ExecuteNonQuery(); return connection; }
+        catch { connection.Dispose(); throw; }
+    }
+    public void Save(BenchmarkRow row)
+    {
+        using var connection = Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO benchmarks(id,table_path,context_key,recorded_at,payload) VALUES($id,$table,$ctx,$date,$json)";
+        cmd.Parameters.AddWithValue("$id", row.Id);
+        cmd.Parameters.AddWithValue("$table", row.Table);
+        cmd.Parameters.AddWithValue("$ctx", row.Context);
+        cmd.Parameters.AddWithValue("$date", row.RecordedAt.ToUniversalTime().ToString("O"));
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(row));
+        cmd.ExecuteNonQuery();
+    }
+    public BenchmarkRow[] Recent(int limit = 200)
+    {
+        using var connection = Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT payload FROM benchmarks ORDER BY recorded_at DESC LIMIT $limit";
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 5000));
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<BenchmarkRow>();
+        while (reader.Read()) if (JsonSerializer.Deserialize<BenchmarkRow>(reader.GetString(0)) is { } row) rows.Add(row);
+        return rows.ToArray();
+    }
+}
+
+public sealed record Advice(string Code, string German, string English);
+public static class PerformanceAdvisor
+{
+    public static Advice[] Analyze(FrameMetrics m, double hz)
+    {
+        var budget = 1000 / hz;
+        var result = new List<Advice>();
+        if (m.Samples < hz * 10)
+            result.Add(new("short", "Messung kurz: mindestens 10 Sekunden gültige Intervalle erfassen.", "Short sample: record at least ten seconds of valid intervals."));
+        if (m.AverageFps < hz * .95)
+            result.Add(new("fps", "Durchschnitt unter Ziel. CPU/GPU-Auslastung und Synchronisation prüfen; Ursache noch unbekannt.", "Average below target. Inspect CPU/GPU usage and synchronization; cause unknown."));
+        if (m.P99Ms > budget * 1.5 || m.SlowFrames > m.Samples * .01)
+            result.Add(new("stutter", "Langsame Frames erkannt. Vergleichstest mit einer Grafikoption, z.B. AO, durchführen.", "Slow frames detected. Compare one graphics option, e.g. AO."));
+        if (result.Count == 0)
+            result.Add(new("stable", "Gemessene Intervalle nahe Ziel; keine sichere Aussage zur Eingabelatenz.", "Measured intervals near target; no conclusion about input latency."));
+        return result.ToArray();
+    }
+}
+
+public sealed record ProfileEvidence(string Profile, int Runs, double MedianP99, double MedianSlowRate);
+public static class LocalLearning
+{
+    // Only compare an explicitly chosen context, same table, metric and target Hz. Require repeated runs.
+    public static ProfileEvidence[] Rank(IEnumerable<BenchmarkRow> rows, string table, string context, string metric, double hz)
+    {
+        if (string.IsNullOrWhiteSpace(table) || string.IsNullOrWhiteSpace(context)) return Array.Empty<ProfileEvidence>();
+        double Median(IEnumerable<double> xs)
+        {
+            var a = xs.OrderBy(x => x).ToArray();
+            return (a[(a.Length - 1) / 2] + a[a.Length / 2]) / 2;
+        }
+        return rows.Where(r => r.Table == table && r.Context == context && r.Metric == metric && r.Hz == hz
+            && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10)
+            .GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Select(x => x.First()).ToArray())
+            .Where(g => g.Length >= 2)
+            .Select(g => new ProfileEvidence(g[0].Profile, g.Length, Median(g.Select(r => r.Metrics.P99Ms)),
+                Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples))))
+            .OrderBy(x => x.MedianSlowRate).ThenBy(x => x.MedianP99).ToArray();
+    }
+}
