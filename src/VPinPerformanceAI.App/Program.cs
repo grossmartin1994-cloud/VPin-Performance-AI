@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using VPinPerformanceAI.Core;
+using Forms = System.Windows.Forms;
+
+namespace VPinPerformanceAI.App;
+
+internal static class Program
+{
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        using var mutex = new Mutex(true, @"Local\VPinPerformanceAI", out bool first);
+        if (!first) return;
+        var app = new Application();
+        app.Run(new MainWindow(args.Contains("--cabinet", StringComparer.OrdinalIgnoreCase)));
+    }
+}
+
+internal sealed class MainWindow : Window
+{
+    private readonly bool cabinet;
+    private readonly SettingsStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VPinPerformanceAI", "settings.json"));
+    private LocalSettings settings = new();
+    private bool german;
+    private readonly ListBox list = new() { Background = Brush("#182436"), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly TextBlock heading = new() { FontWeight = FontWeights.Bold, Foreground = Brush("#78C7FF"), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
+    private readonly Button confirm = new();
+    private readonly Button back = new();
+    private readonly List<Action> actions = new();
+    private readonly List<string> capture = new();
+    private bool mapping;
+    private bool busy;
+    private CancellationTokenSource? scanCancellation;
+    private string page = "home";
+    private static SolidColorBrush Brush(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
+    private string T(string de, string en) => german ? de : en;
+
+    public MainWindow(bool cabinet)
+    {
+        this.cabinet = cabinet;
+        string? loadError = null;
+        try { settings = store.Load(); }
+        catch (Exception ex) { loadError = ex.Message; }
+        german = settings.Language == "de" || (settings.Language != "en" && CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de");
+        if (!ButtonMap.IsUnique(new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back })
+            || new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back }.Any(k => !Enum.TryParse<Key>(k, out var v) || v == Key.None))
+            settings = settings with { Previous = "LeftShift", Next = "RightShift", Confirm = "Return", Back = "Escape" };
+        Title = "VPin Performance AI • 0.1.0";
+        Width = 1000; Height = 720; MinWidth = 480; MinHeight = 400;
+        Background = Brush("#101827"); Foreground = Brushes.White;
+        FontSize = cabinet ? 26 : 17;
+        heading.FontSize = cabinet ? 40 : 30;
+        var layout = new DockPanel { Margin = new Thickness(24) };
+        DockPanel.SetDock(heading, Dock.Top); layout.Children.Add(heading);
+        var bottom = new StackPanel();
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        status.Margin = new Thickness(0, 14, 0, 12);
+        bottom.Children.Add(status);
+        var controls = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var button in new[] { confirm, back })
+        {
+            button.Padding = new Thickness(16, 8, 16, 8); button.Margin = new Thickness(0, 0, 12, 0);
+            controls.Children.Add(button);
+        }
+        confirm.Click += (_, _) => Activate(); back.Click += (_, _) => GoBack();
+        bottom.Children.Add(controls); layout.Children.Add(bottom);
+        list.Margin = new Thickness(0, 18, 0, 0);
+        list.ItemContainerStyle = new Style(typeof(ListBoxItem));
+        list.ItemContainerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 10, 14, 10)));
+        list.MouseDoubleClick += (_, _) => Activate();
+        layout.Children.Add(list); Content = layout;
+        PreviewKeyDown += OnKey;
+        Closed += (_, _) => scanCancellation?.Cancel();
+        if (cabinet)
+        {
+            WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Cursor = Cursors.None;
+            SourceInitialized += (_, _) => PlaceCabinet();
+        }
+        Home();
+        if (loadError is not null) status.Text = T("Einstellungen konnten nicht geladen werden: ", "Settings could not be loaded: ") + loadError;
+        Loaded += (_, _) => list.Focus();
+    }
+
+    private void PlaceCabinet()
+    {
+        var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == settings.PlayfieldDevice)
+            ?? Forms.Screen.PrimaryScreen;
+        if (screen is null) return;
+        var b = screen.Bounds;
+        SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, b.X, b.Y, b.Width, b.Height, 0x0004 | 0x0010);
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    private void Page(string id, string title, IEnumerable<(string Label, Action Run)> entries, string? message = null)
+    {
+        page = id; actions.Clear(); list.Items.Clear();
+        heading.Text = title;
+        foreach (var (label, run) in entries) { list.Items.Add(label); actions.Add(run); }
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+        status.Text = message ?? $"{settings.Previous} / {settings.Next}   •   {settings.Confirm}   •   {settings.Back}";
+        confirm.Content = T("Auswählen", "Select"); back.Content = T("Zurück", "Back");
+        list.Focus();
+    }
+
+    private void Home() => Page("home", "VPIN PERFORMANCE AI", new (string, Action)[]
+    {
+        (T("Systemübersicht", "System overview"), ShowHardware),
+        (T("Tischverwaltung", "Table library"), ShowTables),
+        (T("Tischverzeichnis", "Table directory"), FolderMenu),
+        (T("Cabinet-Buttons konfigurieren", "Configure cabinet buttons"), StartMapping),
+        (T("Playfield zuordnen", "Assign playfield"), DisplayMenu),
+        (T("Sprache wechseln", "Change language"), ToggleLanguage),
+        (T("Projektstatus / Hilfe", "Project status / help"), Help),
+        (T("Beenden / zurück zu PinUP Popper", "Exit / return to PinUP Popper"), Close)
+    });
+
+    private void Activate()
+    {
+        if (!busy && !mapping && list.SelectedIndex >= 0 && list.SelectedIndex < actions.Count)
+            actions[list.SelectedIndex]();
+    }
+
+    private void GoBack()
+    {
+        if (mapping) { mapping = false; capture.Clear(); }
+        if (busy) { scanCancellation?.Cancel(); return; }
+        if (page == "home") Close(); else Home();
+    }
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        var key = (e.Key == Key.System ? e.SystemKey : e.Key).ToString();
+        if (mapping)
+        {
+            e.Handled = true;
+            if (e.IsRepeat) return;
+            if (key is "None" or "ImeProcessed" or "DeadCharProcessed") return;
+            if (capture.Contains(key, StringComparer.OrdinalIgnoreCase))
+            { status.Text = T("Taste bereits zugewiesen. ", "Key already assigned. ") + Prompt(); return; }
+            capture.Add(key);
+            if (capture.Count == 4)
+            {
+                mapping = false;
+                Save(settings with { Previous = capture[0], Next = capture[1], Confirm = capture[2], Back = capture[3] });
+                return;
+            }
+            status.Text = Prompt(); return;
+        }
+        if (key == settings.Previous || key == settings.Next)
+        {
+            e.Handled = true;
+            if (list.Items.Count > 0)
+            {
+                list.SelectedIndex = (Math.Max(0, list.SelectedIndex) + (key == settings.Previous ? -1 : 1) + list.Items.Count) % list.Items.Count;
+                list.ScrollIntoView(list.SelectedItem);
+            }
+        }
+        else if (key == settings.Confirm || key == settings.Back)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) { if (key == settings.Confirm) Activate(); else GoBack(); }
+        }
+    }
+
+    private string Prompt() => new[] { T("Linken Flipper drücken", "Press left flipper"), T("Rechten Flipper drücken", "Press right flipper"), T("Start drücken", "Press start"), T("Exit drücken", "Press exit") }[capture.Count];
+
+    private void StartMapping()
+    {
+        capture.Clear(); mapping = true;
+        Page("mapping", T("Button-Konfiguration", "Button mapping"), Array.Empty<(string, Action)>(), Prompt());
+    }
+
+    private void Save(LocalSettings proposed)
+    {
+        try { store.Save(proposed); settings = proposed; Home(); }
+        catch (Exception ex) { Home(); status.Text = T("Speichern fehlgeschlagen: ", "Save failed: ") + ex.Message; }
+    }
+
+    private void ToggleLanguage()
+    {
+        german = !german;
+        Save(settings with { Language = german ? "de" : "en" });
+    }
+
+    private void DisplayMenu() => Page("display", T("Playfield auswählen", "Select playfield"),
+        Forms.Screen.AllScreens.Select(s => ($"{s.DeviceName} • {s.Bounds.Width} × {s.Bounds.Height}", (Action)(() =>
+        { Save(settings with { PlayfieldDevice = s.DeviceName }); if (cabinet) PlaceCabinet(); }))));
+
+    private void FolderMenu()
+    {
+        var entries = new List<(string, Action)>();
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed))
+        {
+            foreach (var suffix in new[] { @"vPinball\VisualPinball\Tables", @"Visual Pinball\Tables" })
+            {
+                var folder = Path.Combine(drive.RootDirectory.FullName, suffix);
+                if (Directory.Exists(folder)) entries.Add((folder, () => Save(settings with { TableFolder = folder })));
+            }
+        }
+        if (!cabinet) entries.Add((T("Ordner manuell auswählen", "Choose folder manually"), () =>
+        {
+            using var dialog = new Forms.FolderBrowserDialog();
+            if (dialog.ShowDialog() == Forms.DialogResult.OK) Save(settings with { TableFolder = dialog.SelectedPath });
+        }));
+        Page("folder", T("Tischverzeichnis", "Table directory"), entries,
+            T("Individuelle Pfade können im Desktop-Modus gewählt werden.", "Custom paths can be selected in desktop mode."));
+    }
+
+    private async void ShowHardware()
+    {
+        busy = true;
+        Page("hardware", T("Hardware wird gelesen…", "Reading hardware…"), Array.Empty<(string, Action)>());
+        try
+        {
+            var rows = await Task.Run(() => HardwareProbe.Read(german));
+            Page("hardware", T("Systemübersicht", "System overview"), rows.Select(s => (s, (Action)(() => { status.Text = s; }))));
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private async void ShowTables()
+    {
+        if (!Directory.Exists(settings.TableFolder)) { FolderMenu(); return; }
+        busy = true;
+        using var cts = new CancellationTokenSource(); scanCancellation = cts;
+        Page("tables", T("Tische werden gesucht…", "Scanning tables…"), Array.Empty<(string, Action)>());
+        try
+        {
+            var paths = await Task.Run(() => TableScanner.Scan(settings.TableFolder, cts.Token));
+            Page("tables", $"{T("Tische", "Tables")} • {paths.Length}", paths.Select(p => (Path.GetFileNameWithoutExtension(p), (Action)(() => status.Text = p))));
+        }
+        catch (OperationCanceledException) { Home(); }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally { scanCancellation = null; busy = false; }
+    }
+
+    private void Help() => Page("help", T("Entwicklungsstand 0.1", "Development status 0.1"), new (string, Action)[]
+    {
+        (T("Lokale Daten • Keine Cloud", "Local data • No cloud"), () => status.Text = T("Keine Community-Datenbank.", "No community database.")),
+        (T("FPS / Benchmarks / Optimierung: in Entwicklung", "FPS / benchmarks / optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
+    });
+}
