@@ -1,0 +1,275 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using VPinPerformanceAI.Core;
+using Forms = System.Windows.Forms;
+using Path = System.IO.Path;
+
+namespace VPinPerformanceAI.App;
+
+internal sealed partial class MainWindow
+{
+    private readonly DispatcherTimer inputTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly DispatcherTimer liveTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private Dictionary<int, uint> previousJoystick = new();
+    private bool joystickMapping;
+    private readonly List<string> joystickCapture = new();
+    private readonly List<AuxiliaryDisplay> auxiliary = new();
+    private readonly Canvas chart = new() { Width = 720, Height = 170, Background = Brush("#101827") };
+    private Viewbox? chartBox;
+    private string liveStream = "";
+    private string liveCapture = "";
+    private BenchmarkStore Benchmarks => new(Path.Combine(CaptureWorker.DataFolder, "benchmarks.sqlite"));
+
+    private void InitializeCabinetFeatures(DockPanel layout)
+    {
+        chartBox = new Viewbox { Child = chart, Height = 170, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+        DockPanel.SetDock(chartBox, Dock.Top);
+        layout.Children.Insert(layout.Children.Count - 1, chartBox);
+        inputTimer.Tick += (_, _) => PollJoystick();
+        liveTimer.Tick += (_, _) => { if (IsActive && page == "live") RefreshLive(); };
+        Activated += (_, _) => { previousJoystick.Clear(); RefreshAuxiliary(); };
+        Deactivated += (_, _) => { previousJoystick.Clear(); CloseAuxiliary(); };
+        Closed += (_, _) => { inputTimer.Stop(); liveTimer.Stop(); CloseAuxiliary(); };
+        inputTimer.Start(); liveTimer.Start();
+    }
+
+    private void PollJoystick()
+    {
+        if (!IsActive) return;
+        if (!joystickMapping && string.IsNullOrWhiteSpace(settings.JoystickMapping)) return;
+        try
+        {
+            var current = CabinetInput.Read();
+            var edge = CabinetInput.FirstEdge(previousJoystick, current);
+            previousJoystick = current;
+            if (edge is null) return;
+            if (joystickMapping)
+            {
+                if (joystickCapture.Contains(edge)) { status.Text = T("Button bereits verwendet.", "Button already used.") + " " + JoystickPrompt(); return; }
+                joystickCapture.Add(edge);
+                if (joystickCapture.Count == 4)
+                {
+                    joystickMapping = false;
+                    Save(settings with { JoystickMapping = string.Join(",", joystickCapture) });
+                }
+                else status.Text = JoystickPrompt();
+                return;
+            }
+            if (mapping) return;
+            var mapped = settings.JoystickMapping.Split(',');
+            if (mapped.Length != 4) return;
+            int action = Array.IndexOf(mapped, edge);
+            if (action == 2) Activate();
+            else if (action == 3) GoBack();
+            else if ((action == 0 || action == 1) && list.Items.Count > 0)
+            {
+                list.SelectedIndex = (Math.Max(0, list.SelectedIndex) + (action == 0 ? -1 : 1) + list.Items.Count) % list.Items.Count;
+                list.ScrollIntoView(list.SelectedItem);
+            }
+        }
+        catch (Exception) { previousJoystick.Clear(); }
+    }
+
+    private string JoystickPrompt() => new[]
+    {
+        T("Linken Flipper drücken", "Press left flipper"), T("Rechten Flipper drücken", "Press right flipper"),
+        T("Start drücken", "Press start"), T("Exit drücken", "Press exit")
+    }[joystickCapture.Count];
+
+    private void StartJoystickMapping()
+    {
+        Page("joystick", T("Joystick konfigurieren", "Configure joystick"), new (string, Action)[]
+        {
+            (T("Vier Buttons zuweisen", "Map four buttons"), () =>
+            {
+                joystickCapture.Clear(); previousJoystick.Clear(); joystickMapping = true;
+                Page("joy-map", T("Joystick-Zuweisung", "Joystick mapping"), Array.Empty<(string, Action)>(), JoystickPrompt());
+            }),
+            (T("Joystick-Zuweisung löschen", "Clear joystick mapping"), () => Save(settings with { JoystickMapping = "" }))
+        }, T("WinMM-kompatible USB-Controller. Gerätewechsel kann neue Zuweisung erfordern.", "WinMM-compatible USB controllers. Remap after device changes if necessary."));
+    }
+
+    private void AuxMenu() => Page("aux", T("Zusatzbildschirme", "Auxiliary displays"), new (string, Action)[]
+    {
+        (T("Backglass zuordnen", "Assign backglass"), () => AuxSelect(false)),
+        (T("LCD-DMD zuordnen", "Assign LCD DMD"), () => AuxSelect(true))
+    });
+
+    private void AuxSelect(bool dmd)
+    {
+        var playfield = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == settings.PlayfieldDevice) ?? Forms.Screen.PrimaryScreen;
+        string other = dmd ? settings.BackglassDevice : settings.DmdDevice;
+        var entries = Forms.Screen.AllScreens.Where(s => s.DeviceName != playfield?.DeviceName && s.DeviceName != other)
+            .Select(s => ($"{s.DeviceName} • {s.Bounds.Width} × {s.Bounds.Height}", (Action)(() =>
+                SetAux(dmd, s.DeviceName)))).ToList();
+        entries.Insert(0, (T("Deaktivieren", "Disable"), () => SetAux(dmd, "")));
+        Page("aux-select", dmd ? "LCD DMD" : "Backglass", entries);
+    }
+
+    private void SetAux(bool dmd, string name)
+    {
+        Save(dmd ? settings with { DmdDevice = name } : settings with { BackglassDevice = name });
+        RefreshAuxiliary();
+    }
+    private void CloseAuxiliary()
+    {
+        foreach (var window in auxiliary) window.Close();
+        auxiliary.Clear();
+    }
+    private void RefreshAuxiliary()
+    {
+        CloseAuxiliary();
+        if (!cabinet || !IsActive) return;
+        var playfield = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == settings.PlayfieldDevice) ?? Forms.Screen.PrimaryScreen;
+        foreach (var (device, dmd) in new[] { (settings.BackglassDevice, false), (settings.DmdDevice, true) })
+        {
+            if (string.IsNullOrWhiteSpace(device) || device == playfield?.DeviceName) continue;
+            if (dmd && settings.DmdDevice == settings.BackglassDevice) continue;
+            var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == device);
+            if (screen is null) continue;
+            var window = new AuxiliaryDisplay(screen, dmd);
+            auxiliary.Add(window);
+            window.UpdateText(dmd ? "VPIN AI" : "VPIN PERFORMANCE AI");
+            window.Show();
+        }
+    }
+    private void AuxText(string value)
+    {
+        foreach (var window in auxiliary) window.UpdateText(value);
+    }
+
+    private void TargetHzMenu() => Page("hz", T("Ziel-Bildwiederholrate", "Target refresh rate"),
+        new[] {60,75,100,120,144,165,180,200,240}.Select(hz => ($"{hz} Hz", (Action)(() => Save(settings with { TargetHz = hz })))));
+
+    private void HideLiveChart()
+    {
+        if (chartBox is not null) chartBox.Visibility = Visibility.Collapsed;
+        if (page != "live") AuxText("VPIN PERFORMANCE AI");
+    }
+
+    private void LiveMenu()
+    {
+        Page("live", T("Live-Performance", "Live performance"), Array.Empty<(string, Action)>());
+        liveStream = ""; liveCapture = "";
+        RefreshLive();
+    }
+
+    private void RefreshLive()
+    {
+        var snapshot = SessionMonitor.ReadLive();
+        if (snapshot is null || DateTimeOffset.UtcNow - snapshot.Updated > TimeSpan.FromSeconds(10))
+        {
+            status.Text = T("Keine aktuellen Daten. Starte zuerst eine Aufzeichnung.", "No current data. Start a recording first.");
+            if (chartBox is not null) chartBox.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var streams = snapshot.Streams;
+        if (snapshot.Capture != liveCapture || !streams.Any(s => StreamKey(s) == liveStream) || list.Items.Count != streams.Length)
+        {
+            liveCapture = snapshot.Capture;
+            var old = liveStream;
+            Page("live", T("Live-Performance", "Live performance"), streams.Select(s =>
+                ($"{s.Name} • {s.Pid} • {s.SwapChain}", (Action)(() => { liveStream = StreamKey(s); RefreshLive(); }))));
+            liveStream = streams.Any(s => StreamKey(s) == old) ? old : streams.FirstOrDefault() is { } first ? StreamKey(first) : "";
+        }
+        if (streams.FirstOrDefault(s => StreamKey(s) == liveStream) is not { } stream || stream.Intervals.Length == 0)
+        {
+            status.Text = T("Warte auf gepufferte PresentMon-Frames.", "Waiting for buffered PresentMon frames.");
+            return;
+        }
+        var metrics = FrameAnalysis.Calculate(stream.Intervals, settings.TargetHz);
+        status.Text = $"{metrics.AverageFps:F1} FPS • P99 {metrics.P99Ms:F1} ms • {metrics.Samples} {T("Intervalle", "intervals")}\n" +
+            T("Present-Aufrufe; gepufferte Ausgabe kann verzögert sein.", "Present calls; buffered output may be delayed.");
+        DrawChart(stream.Intervals, settings.TargetHz);
+        AuxText($"{metrics.AverageFps:F1} FPS   •   P99 {metrics.P99Ms:F1} ms");
+    }
+
+    private static string StreamKey(LiveStream s) => $"{s.Name}|{s.Pid}|{s.SwapChain}";
+    private void DrawChart(IReadOnlyList<double> points, double hz)
+    {
+        chart.Children.Clear();
+        var max = Math.Max(1000 / hz * 2, points.Max());
+        double Y(double x) => 160 - 145 * x / max;
+        var line = new Line { X1 = 0, X2 = 720, Y1 = Y(1000 / hz), Y2 = Y(1000 / hz), Stroke = Brushes.Goldenrod, StrokeThickness = 1 };
+        chart.Children.Add(line);
+        var plot = new Polyline { Stroke = Brushes.LightSkyBlue, StrokeThickness = 2 };
+        for (int i = 0; i < points.Count; i++)
+            plot.Points.Add(new Point(i * 719.0 / Math.Max(1, points.Count - 1), Y(points[i])));
+        chart.Children.Add(plot);
+        if (chartBox is not null) chartBox.Visibility = Visibility.Visible;
+    }
+
+    private async void HistoryMenu()
+    {
+        busy = true; Page("history", T("Benchmark-Historie", "Benchmark history"), Array.Empty<(string, Action)>());
+        try
+        {
+            var rows = await System.Threading.Tasks.Task.Run(() => Benchmarks.Recent());
+            Page("history", T("Benchmark-Historie", "Benchmark history"), rows.Select(r =>
+                ($"{r.RecordedAt.ToLocalTime():dd.MM HH:mm} • {(string.IsNullOrWhiteSpace(r.Table) ? T("Unbekannter Tisch", "Unknown table") : Path.GetFileNameWithoutExtension(r.Table))} • {r.Metric} • {r.Metrics.AverageFps:F1} FPS",
+                 (Action)(() => BenchmarkDetails(r)))));
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally { busy = false; }
+    }
+
+    private void BenchmarkDetails(BenchmarkRow row)
+    {
+        var m = row.Metrics;
+        var entries = new List<(string, Action)>
+        {
+            ($"{m.AverageFps:F2} FPS • 1% Low {m.OnePercentLowFps:F2}", () => {}),
+            ($"P95 {m.P95Ms:F2} ms • P99 {m.P99Ms:F2} ms • {m.SlowFrames} {T("langsame Frames", "slow frames")}", () => {}),
+            (T("AI Advisor", "AI Advisor"), () => AdvisorMenu(row)),
+            (T("Lokale Profilbewertung", "Local profile ranking"), () => LearningMenu(row)),
+            (T("Messdatei öffnen / auswerten", "Analyze capture file"), () => RefreshMenu(row.Capture))
+        };
+        Page("benchmark", T("Benchmark-Ergebnis", "Benchmark result"), entries,
+            $"{row.Table}\n{row.Metric} • {row.Hz} Hz • {row.Stream}");
+        AuxText($"{m.AverageFps:F1} FPS • P99 {m.P99Ms:F1} ms");
+    }
+
+    private void AdvisorMenu(BenchmarkRow row) => Page("advisor", "AI ADVISOR", PerformanceAdvisor.Analyze(row.Metrics, row.Hz)
+        .Select(a => (german ? a.German : a.English, (Action)(() => status.Text = german ? a.German : a.English))),
+        T("Regelbasierte Hinweise aus Messwerten. Keine bewiesene CPU/GPU-Diagnose.", "Rule-based advice from measured values. No proven CPU/GPU diagnosis."));
+
+    private void LearningMenu(BenchmarkRow row)
+    {
+        try
+        {
+            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), row.Table, row.Context, row.Metric, row.Hz);
+            Page("learning", T("Lokale Profilbewertung", "Local profile ranking"), scores.Select(s =>
+                ($"{s.Profile} • {s.Runs} {T("Tests", "runs")} • P99 {s.MedianP99:F1} ms • {s.MedianSlowRate:P1}",
+                 (Action)(() => status.Text = s.Profile))),
+                T("Nur wiederholte, eindeutig zugeordnete Tests mit gleichem explizitem Vergleichskontext. Keine automatische Übernahme.", "Repeated unambiguous tests with same explicit context only. No automatic application."));
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private void TableDetails(string path) => Page("table", Path.GetFileNameWithoutExtension(path), new (string, Action)[]
+    {
+        (T("Optimierungstest vorbereiten (VPX 10.8)", "Prepare optimization test (VPX 10.8)"), () => CandidateMenu(path)),
+        (T("Benchmark-Historie", "Benchmark history"), HistoryMenu)
+    }, path);
+
+    private void CandidateMenu(string path) => Page("candidates", T("Grafik-Testprofil erstellen", "Create graphics test profile"),
+        SafeOptimizer.Candidates.Select(c => ($"{c.Name} • {c.Key} = {c.Value}", (Action)(() => ConfirmCandidate(path, c)))),
+        T("Nur VPX 10.8 mit INI-Overrides. Bestehende Dateien bleiben unverändert.", "VPX 10.8 with INI overrides only. Existing files are unchanged."));
+
+    private void ConfirmCandidate(string path, OptimizationCandidate candidate) => Page("candidate-confirm", T("Testprofil exportieren?", "Export test profile?"), new (string, Action)[]
+    {
+        (T("Exportieren", "Export"), () =>
+        {
+            try { status.Text = SafeOptimizer.Export(path, Path.Combine(CaptureWorker.DataFolder, "optimization"), candidate); }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }),
+        (T("Abbrechen", "Cancel"), () => CandidateMenu(path))
+    }, T("Erstellt eine separate INI-Datei, Backup und Manifest. Kein automatisches Überschreiben.", "Creates a separate INI, backup and manifest. No automatic overwrite."));
+}
