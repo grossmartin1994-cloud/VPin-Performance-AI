@@ -1,0 +1,25 @@
+name: Windows build and tests
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Core smoke tests
+        run: dotnet run --project tests/VPinPerformanceAI.Tests -c Release
+      - name: Build and publish
+        run: dotnet publish src/VPinPerformanceAI.App -c Release -r win-x64 --self-contained true -o artifacts/portable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPinPerformanceAI-win-x64
+          path: artifacts/portable/
