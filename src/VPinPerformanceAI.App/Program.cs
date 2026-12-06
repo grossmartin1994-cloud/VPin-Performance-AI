@@ -30,7 +30,7 @@ internal static class Program
     }
 }
 
-internal sealed class MainWindow : Window
+internal sealed partial class MainWindow : Window
 {
     private readonly bool cabinet;
     private readonly SettingsStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VPinPerformanceAI", "settings.json"));
@@ -60,7 +60,7 @@ internal sealed class MainWindow : Window
         if (!ButtonMap.IsUnique(new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back })
             || new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back }.Any(k => !Enum.TryParse<Key>(k, out var v) || v == Key.None))
             settings = settings with { Previous = "LeftShift", Next = "RightShift", Confirm = "Return", Back = "Escape" };
-        Title = "VPin Performance AI • 0.2.0 Preview";
+        Title = "VPin Performance AI • 0.3.0 Preview";
         Width = 1000; Height = 720; MinWidth = 480; MinHeight = 400;
         Background = Brush("#101827"); Foreground = Brushes.White;
         FontSize = cabinet ? 26 : 17;
@@ -93,6 +93,7 @@ internal sealed class MainWindow : Window
             Cursor = Cursors.None;
             SourceInitialized += (_, _) => PlaceCabinet();
         }
+        InitializeCabinetFeatures(layout);
         Home();
         if (loadError is not null) status.Text = T("Einstellungen konnten nicht geladen werden: ", "Settings could not be loaded: ") + loadError;
         Loaded += (_, _) => list.Focus();
@@ -113,6 +114,7 @@ internal sealed class MainWindow : Window
     private void Page(string id, string title, IEnumerable<(string Label, Action Run)> entries, string? message = null)
     {
         page = id; actions.Clear(); list.Items.Clear();
+        HideLiveChart();
         heading.Text = title;
         foreach (var (label, run) in entries) { list.Items.Add(label); actions.Add(run); }
         if (list.Items.Count > 0) list.SelectedIndex = 0;
@@ -127,6 +129,11 @@ internal sealed class MainWindow : Window
         (T("Tischverwaltung", "Table library"), ShowTables),
         (T("VPX-Performance aufzeichnen", "Record VPX performance"), CaptureMenu),
         (T("Performance-CSV auswerten", "Analyze performance CSV"), CsvMenu),
+        (T("Live-Performance", "Live performance"), LiveMenu),
+        (T("Benchmark-Historie", "Benchmark history"), HistoryMenu),
+        (T("Joystick konfigurieren", "Configure joystick"), StartJoystickMapping),
+        (T("Backglass / DMD zuordnen", "Assign backglass / DMD"), AuxMenu),
+        (T("Ziel-Hz einstellen", "Set target refresh rate"), TargetHzMenu),
         (T("Tischverzeichnis", "Table directory"), FolderMenu),
         (T("Cabinet-Buttons konfigurieren", "Configure cabinet buttons"), StartMapping),
         (T("Playfield zuordnen", "Assign playfield"), DisplayMenu),
@@ -137,12 +144,13 @@ internal sealed class MainWindow : Window
 
     private void Activate()
     {
-        if (!busy && !mapping && list.SelectedIndex >= 0 && list.SelectedIndex < actions.Count)
+        if (!busy && !mapping && !joystickMapping && list.SelectedIndex >= 0 && list.SelectedIndex < actions.Count)
             actions[list.SelectedIndex]();
     }
 
     private void GoBack()
     {
+        if (joystickMapping) { joystickMapping = false; joystickCapture.Clear(); Home(); return; }
         if (mapping) { mapping = false; capture.Clear(); }
         if (busy) { scanCancellation?.Cancel(); return; }
         if (page == "home") Close(); else Home();
@@ -249,7 +257,7 @@ internal sealed class MainWindow : Window
         try
         {
             var paths = await Task.Run(() => TableScanner.Scan(settings.TableFolder, cts.Token));
-            Page("tables", $"{T("Tische", "Tables")} • {paths.Length}", paths.Select(p => (Path.GetFileNameWithoutExtension(p), (Action)(() => status.Text = p))));
+            Page("tables", $"{T("Tische", "Tables")} • {paths.Length}", paths.Select(p => (Path.GetFileNameWithoutExtension(p), (Action)(() => TableDetails(p)))));
         }
         catch (OperationCanceledException) { Home(); }
         catch (Exception ex) { status.Text = ex.Message; }
@@ -366,9 +374,9 @@ internal sealed class MainWindow : Window
             T("Importierte Messung, kein Live-Benchmark. Langsame Frames sind kein Nachweis eines Engpasses.", "Imported capture, not a live benchmark. Slow frames do not prove a bottleneck."));
     }
 
-    private void Help() => Page("help", T("Entwicklungsstand 0.2 Preview", "Development status 0.2 Preview"), new (string, Action)[]
+    private void Help() => Page("help", T("Entwicklungsstand 0.3 Preview", "Development status 0.3 Preview"), new (string, Action)[]
     {
         (T("Lokale Daten • Keine Cloud", "Local data • No cloud"), () => status.Text = T("Keine Community-Datenbank.", "No community database.")),
-        (T("Live-Anzeige / automatische Optimierung: in Entwicklung", "Live display / automatic optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
+        (T("Automatische Optimierung: Testprofile verfügbar", "Automatic optimization: candidate profiles available"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
     });
 }
