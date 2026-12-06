@@ -10,7 +10,7 @@ public sealed record LocalSettings
     public string PlayfieldDevice { get; init; } = "";
     public string BackglassDevice { get; init; } = "";
     public string DmdDevice { get; init; } = "";
-    public string[] JoystickButtons { get; init; } = Array.Empty<string>();
+    public string JoystickMapping { get; init; } = "";
     public double TargetHz { get; init; } = 60;
     public string Previous { get; init; } = "LeftShift";
     public string Next { get; init; } = "RightShift";
