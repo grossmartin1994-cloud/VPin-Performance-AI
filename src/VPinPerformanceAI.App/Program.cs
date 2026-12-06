@@ -21,6 +21,8 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--capture-vpx") { Environment.ExitCode = CaptureWorker.Run(args); return; }
+        if (args.Length == 1 && args[0] == "--stop-capture") { Environment.ExitCode = CaptureWorker.RequestStop(); return; }
         using var mutex = new Mutex(true, @"Local\VPinPerformanceAI", out bool first);
         if (!first) return;
         var app = new Application();
@@ -58,7 +60,7 @@ internal sealed class MainWindow : Window
         if (!ButtonMap.IsUnique(new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back })
             || new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back }.Any(k => !Enum.TryParse<Key>(k, out var v) || v == Key.None))
             settings = settings with { Previous = "LeftShift", Next = "RightShift", Confirm = "Return", Back = "Escape" };
-        Title = "VPin Performance AI • 0.1.0";
+        Title = "VPin Performance AI • 0.2.0 Preview";
         Width = 1000; Height = 720; MinWidth = 480; MinHeight = 400;
         Background = Brush("#101827"); Foreground = Brushes.White;
         FontSize = cabinet ? 26 : 17;
@@ -123,6 +125,7 @@ internal sealed class MainWindow : Window
     {
         (T("Systemübersicht", "System overview"), ShowHardware),
         (T("Tischverwaltung", "Table library"), ShowTables),
+        (T("VPX-Performance aufzeichnen", "Record VPX performance"), CaptureMenu),
         (T("Performance-CSV auswerten", "Analyze performance CSV"), CsvMenu),
         (T("Tischverzeichnis", "Table directory"), FolderMenu),
         (T("Cabinet-Buttons konfigurieren", "Configure cabinet buttons"), StartMapping),
@@ -253,6 +256,53 @@ internal sealed class MainWindow : Window
         finally { scanCancellation = null; busy = false; }
     }
 
+    private void CaptureMenu()
+    {
+        var entries = new List<(string, Action)>
+        {
+            (T("30 Sekunden messen", "Record 30 seconds"), () => CaptureDelayMenu(30)),
+            (T("60 Sekunden messen", "Record 60 seconds"), () => CaptureDelayMenu(60)),
+            (T("120 Sekunden messen", "Record 120 seconds"), () => CaptureDelayMenu(120)),
+            (T("300 Sekunden messen", "Record 300 seconds"), () => CaptureDelayMenu(300)),
+            (T("Aufzeichnung abbrechen", "Cancel recording"), () =>
+            {
+                try { status.Text = CaptureWorker.RequestStop() == 0 ? T("Abbruch angefordert.", "Cancellation requested.") : T("Keine aktive Messung.", "No active recording."); }
+                catch (Exception ex) { status.Text = ex.Message; }
+            }),
+            (T("Letzter Aufzeichnungsstatus", "Last recording status"), () =>
+            {
+                try { status.Text = File.Exists(CaptureWorker.StatusFile) ? File.ReadAllText(CaptureWorker.StatusFile) : T("Keine Messung vorhanden.", "No recording yet."); }
+                catch (Exception ex) { status.Text = ex.Message; }
+            }),
+            (T("Messdateien auswerten", "Analyze recordings"), CsvMenu)
+        };
+        if (!cabinet) entries.Insert(0, (T("PresentMon-EXE auswählen", "Choose PresentMon EXE"), () =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Executable (*.exe)|*.exe", CheckFileExists = true };
+            if (dialog.ShowDialog(this) == true) Save(settings with { PresentMonPath = dialog.FileName });
+        }));
+        Page("capture", T("VPX-Aufzeichnung", "VPX recording"), entries,
+            File.Exists(settings.PresentMonPath) ? settings.PresentMonPath :
+                T("Zuerst im Desktop-Modus die offizielle PresentMon-Konsolen-EXE auswählen.", "Choose the official PresentMon console EXE in Desktop Mode first."));
+    }
+
+    private void CaptureDelayMenu(int seconds) => Page("capture-delay", T("Vorlauf zum Tischstart", "Delay before recording"),
+        new[] { 0, 15, 30, 60 }.Select(delay => ($"{delay} s", (Action)(() => ConfirmCapture(seconds, delay)))),
+        T("Wähle genügend Zeit zum Starten des Tisches über Popper.", "Allow enough time to launch the table through Popper."));
+
+    private void ConfirmCapture(int seconds, int delay) => Page("capture-confirm", T("Aufzeichnung starten?", "Start recording?"),
+        new (string, Action)[]
+        {
+            (T("Starten und Anwendung verlassen", "Start and exit application"), () =>
+            {
+                if (!File.Exists(settings.PresentMonPath)) { status.Text = T("PresentMon fehlt.", "PresentMon is missing."); return; }
+                try { CaptureWorker.Launch(seconds, delay); Close(); }
+                catch (Exception ex) { status.Text = ex.Message; }
+            }),
+            (T("Abbrechen", "Cancel"), CaptureMenu)
+        }, T("Die Oberfläche schliesst sich. Starte jetzt deinen Tisch wie gewohnt in PinUP Popper. Keine automatische Änderung von Einstellungen.",
+              "The UI closes. Launch your table normally in PinUP Popper. No automatic settings changes.") + $" {seconds} s / {delay} s.");
+
     private void CsvMenu()
     {
         var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VPinPerformanceAI", "captures");
@@ -316,9 +366,9 @@ internal sealed class MainWindow : Window
             T("Importierte Messung, kein Live-Benchmark. Langsame Frames sind kein Nachweis eines Engpasses.", "Imported capture, not a live benchmark. Slow frames do not prove a bottleneck."));
     }
 
-    private void Help() => Page("help", T("Entwicklungsstand 0.1", "Development status 0.1"), new (string, Action)[]
+    private void Help() => Page("help", T("Entwicklungsstand 0.2 Preview", "Development status 0.2 Preview"), new (string, Action)[]
     {
         (T("Lokale Daten • Keine Cloud", "Local data • No cloud"), () => status.Text = T("Keine Community-Datenbank.", "No community database.")),
-        (T("Live-FPS / automatische Optimierung: in Entwicklung", "Live FPS / automatic optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
+        (T("Live-Anzeige / automatische Optimierung: in Entwicklung", "Live display / automatic optimization: planned"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
     });
 }
