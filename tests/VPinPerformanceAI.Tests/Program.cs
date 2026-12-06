@@ -59,5 +59,42 @@ try
     catch (ArgumentException) { Console.WriteLine("PASS: reject shared session name"); }
     try { CaptureArguments.Build(output, "VPinPerformanceAI-test", 60, 0, new[] { "../other.exe" }); throw new Exception("Invalid target accepted"); }
     catch (ArgumentException) { Console.WriteLine("PASS: reject path as process name"); }
+    var advice = PerformanceAdvisor.Analyze(mixed, 100);
+    Require(advice.Any(x => x.Code == "short") && advice.Any(x => x.Code == "stutter"), "Advisor uses measured frame statistics");
+    var db = new BenchmarkStore(Path.Combine(root, "benchmarks.sqlite"));
+    var m = FrameAnalysis.Calculate(Enumerable.Repeat(1000.0 / 60, 1000), 60);
+    BenchmarkRow Row(string id, string profile, FrameMetrics metrics) =>
+        new(id, id, "table.vpx", "same-workload", profile, "stream", "present", 60, metrics, DateTimeOffset.UtcNow);
+    db.Save(Row("a1", "Baseline", m));
+    db.Save(Row("a2", "Baseline", m));
+    var worse = FrameAnalysis.Calculate(Enumerable.Repeat(25.0, 1000), 60);
+    db.Save(Row("b1", "Candidate", worse));
+    Require(LocalLearning.Rank(db.Recent(), "table.vpx", "same-workload", "present", 60).Length == 1, "Require repeated evidence");
+    db.Save(Row("b2", "Candidate", worse));
+    var ranks = LocalLearning.Rank(db.Recent(), "table.vpx", "same-workload", "present", 60);
+    Require(ranks.Length == 2 && ranks[0].Profile == "Baseline", "Repeated local ranking");
+    Require(LocalLearning.Rank(db.Recent(), "table.vpx", "different", "present", 60).Length == 0, "Comparison context isolation");
+    var table = Path.Combine(root, "safe.vpx");
+    File.WriteAllText(table, "test table");
+    var ini = Path.ChangeExtension(table, ".ini");
+    var original = "[Player]\r\nDynamicAO = 1\r\nUnknownOption = keep\r\n[TableOverride]\r\nOther = 4\r\n";
+    File.WriteAllText(ini, original);
+    var test = SafeOptimizer.Export(table, Path.Combine(root, "optimization"), SafeOptimizer.Candidates[0]);
+    Require(File.ReadAllText(ini) == original, "Preview does not modify table sidecar");
+    Require(File.ReadAllText(Path.Combine(test, "candidate.ini")).Contains("UnknownOption = keep"), "Preserve unrelated settings");
+    SafeOptimizer.ApplyOrRestore(test, root, false);
+    Require(File.ReadAllText(ini).Contains("DynamicAO = 0"), "Apply candidate");
+    SafeOptimizer.ApplyOrRestore(test, root, true);
+    Require(File.ReadAllText(ini) == original, "Exact rollback");
+    File.AppendAllText(ini, "; changed externally");
+    try { SafeOptimizer.ApplyOrRestore(test, root, false); throw new Exception("External change overwritten"); }
+    catch (IOException) { Console.WriteLine("PASS: refuse external INI changes"); }
+    var noIni = Path.Combine(root, "no-ini.vpx");
+    File.WriteAllText(noIni, "test");
+    var created = SafeOptimizer.Export(noIni, Path.Combine(root, "optimization"), SafeOptimizer.Candidates[1]);
+    SafeOptimizer.ApplyOrRestore(created, root, false);
+    Require(File.Exists(Path.ChangeExtension(noIni, ".ini")), "Create table override only");
+    SafeOptimizer.ApplyOrRestore(created, root, true);
+    Require(!File.Exists(Path.ChangeExtension(noIni, ".ini")), "Restore originally absent override");
 }
 finally { Directory.Delete(root, recursive: true); }
