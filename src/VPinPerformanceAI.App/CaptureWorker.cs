@@ -22,12 +22,14 @@ internal static class CaptureWorker
         catch (WaitHandleCannotBeOpenedException) { return 1; }
     }
 
-    internal static void Launch(int seconds, int delay)
+    internal static void Launch(int seconds, int delay, string profile = "", string context = "")
     {
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Executable path unavailable.");
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { "--capture-vpx", "--seconds", seconds.ToString(CultureInfo.InvariantCulture),
             "--delay", delay.ToString(CultureInfo.InvariantCulture) }) start.ArgumentList.Add(arg);
+        if (!string.IsNullOrEmpty(profile)) { start.ArgumentList.Add("--profile"); start.ArgumentList.Add(profile); }
+        if (!string.IsNullOrEmpty(context)) { start.ArgumentList.Add("--context"); start.ArgumentList.Add(context); }
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Capture worker could not start.");
     }
 
