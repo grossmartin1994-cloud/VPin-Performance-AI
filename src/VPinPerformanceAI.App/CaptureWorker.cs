@@ -44,6 +44,8 @@ internal static class CaptureWorker
         try
         {
             int seconds = 120, delay = 15;
+            string profile = "", context = "";
+            double? targetHz = null;
             var targets = new List<string>();
             for (int i = 1; i < args.Length; i++)
             {
@@ -54,10 +56,15 @@ internal static class CaptureWorker
                     case "--seconds": seconds = int.Parse(args[i], CultureInfo.InvariantCulture); break;
                     case "--delay": delay = int.Parse(args[i], CultureInfo.InvariantCulture); break;
                     case "--process-name": targets.Add(args[i]); break;
+                    case "--profile": profile = args[i]; break;
+                    case "--context": context = args[i]; break;
+                    case "--hz": targetHz = double.Parse(args[i], CultureInfo.InvariantCulture); break;
                     default: throw new ArgumentException("Unknown capture option: " + option);
                 }
             }
             var settings = new SettingsStore(Path.Combine(DataFolder, "settings.json")).Load();
+            double hz = targetHz ?? settings.TargetHz;
+            if (!double.IsFinite(hz) || hz < 1 || hz > 1000) throw new ArgumentOutOfRangeException("hz");
             executable = settings.PresentMonPath;
             if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable)
                 || !File.Exists(executable) || !Path.GetExtension(executable).Equals(".exe", StringComparison.OrdinalIgnoreCase))
@@ -77,8 +84,15 @@ internal static class CaptureWorker
             var stderr = process.StandardError.ReadToEndAsync();
             var stdout = process.StandardOutput.ReadToEndAsync();
             var clock = Stopwatch.StartNew();
+            var monitor = new SessionMonitor(partial, id, targets.Count == 0 ? CaptureArguments.DefaultTargets : targets);
+            double nextTick = 0;
             while (!process.WaitForExit(250))
             {
+                if (clock.Elapsed.TotalSeconds >= nextTick && !signal.WaitOne(0))
+                {
+                    nextTick = clock.Elapsed.TotalSeconds + 3;
+                    monitor.Tick();
+                }
                 if (signal.WaitOne(0) || clock.Elapsed.TotalSeconds > seconds + delay + 45)
                 {
                     StopOwnedSession(executable, session, process);
@@ -90,6 +104,8 @@ internal static class CaptureWorker
                 throw new InvalidOperationException($"PresentMon exit code {process.ExitCode}. Check ETW permissions and console version. {stderr.GetAwaiter().GetResult()} {stdout.GetAwaiter().GetResult()}");
             // Only completed captures become visible to the CSV menu.
             File.Move(partial, output);
+            try { monitor.Persist(output, profile, context, hz); }
+            catch (Exception ex) { WriteStatus("CSV saved; benchmark database unavailable: " + ex.Message); return 1; }
             WriteStatus($"Capture finished / Messung beendet: {Path.GetFileName(output)}. Select CSV to analyze.");
             return 0;
         }
