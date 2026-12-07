@@ -11,6 +11,8 @@ public sealed record BenchmarkRow(string Id, string Capture, string Table, strin
     public int? Dropped { get; init; }
     public int KnownDropStates { get; init; }
     public double? GpuBusyP95 { get; init; }
+    public double? CpuBusyP95 { get; init; }
+    public double? RenderCompleteP95 { get; init; }
     public double? DisplayLatencyP95 { get; init; }
     public string PresentMode { get; init; } = "";
     public string SyncInterval { get; init; } = "";
@@ -97,11 +99,12 @@ public static class LocalLearning
             return (a[(a.Length - 1) / 2] + a[a.Length / 2]) / 2;
         }
         var eligible = rows.Where(r => r.Table == table && r.Context == context && r.Metric == metric && r.Hz == hz
-            && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10).ToArray();
+            && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10 && (!requireEnvironment || r.Metrics.DurationSeconds >= 60)).ToArray();
         if (requireEnvironment)
         {
             eligible = eligible.Where(r => r.Environment?.Complete == true && r.Attribution?.Role == "playfield-candidate").ToArray();
             if (eligible.Select(r => r.Environment!.Fingerprint).Distinct().Count() != 1 ||
+                eligible.Select(r => r.Environment!.SettingsHash.Split(':').Last()).Distinct().Count() != 1 ||
                 eligible.GroupBy(r => r.Profile).Any(g => g.Select(r => r.Environment!.SettingsHash).Distinct().Count() != 1))
                 return Array.Empty<ProfileEvidence>();
         }
