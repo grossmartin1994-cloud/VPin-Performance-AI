@@ -162,7 +162,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
                 {
                     Environment = !string.IsNullOrEmpty(table) && environments.TryGetValue(s.ProcessId,out var env) ? env : null,
                     Attribution = role, Dropped = s.DroppedFrames, KnownDropStates = s.KnownDropStates,
-                    GpuBusyP95 = s.GpuActiveP95Ms, DisplayLatencyP95 = s.PresentToDisplayP95Ms,
+                    GpuBusyP95 = s.GpuActiveP95Ms, CpuBusyP95 = s.CpuBusyP95Ms, RenderCompleteP95 = s.RenderCompleteP95Ms, DisplayLatencyP95 = s.PresentToDisplayP95Ms,
                     PresentMode = s.PresentMode, SyncInterval = s.SyncInterval, ResourceFile = resourceFile,
                     MissingIntervals = metric == "present" ? s.InvalidPresent : s.MissingDisplay, CaptureType = captureType
                 };
