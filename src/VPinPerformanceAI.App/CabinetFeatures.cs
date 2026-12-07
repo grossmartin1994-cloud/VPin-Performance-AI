@@ -301,10 +301,12 @@ internal sealed partial class MainWindow
             $"Present → Display P95: {N(row.DisplayLatencyP95," ms")}",
             $"PresentMode: {row.PresentMode} • SyncInterval: {row.SyncInterval}",
             $"CPU: {N(Average(s=>s.CpuPercent)," %")} • {T("stärkster logischer Kern","peak logical core")}: {N(Average(s=>s.PeakCorePercent)," %")}",
-            $"CPU MHz: {N(Average(s=>s.CpuMHz))}",
+            $"CPU MHz: {N(Average(s=>s.CpuMHz))} • GPU MHz: {N(Average(s=>s.GpuMHz))}",
+            $"CPU / GPU °C: {N(Average(s=>s.CpuTempC))} / {N(Average(s=>s.GpuTempC))} • GPU: {N(Average(s=>s.GpuPowerW)," W")}",
             $"GPU 3D: {N(Average(s=>s.Gpu3DPercent)," %")} • Video Decode: {N(Average(s=>s.VideoDecodePercent)," %")}",
             $"GPU Dedicated: {N(Average(s=>s.DedicatedGpuMiB)," MiB")} • Commit RAM: {N(Average(s=>s.RamPercent)," %")}",
             $"Disk: {N(Average(s=>s.DiskBytesPerSecond)," B/s")}",
+            $"{T("Fehlende Intervalle (inkl. Drops bei Display)","Missing intervals (incl. display drops)")}: {row.MissingIntervals}",
             $"{T("Hardware-Abfragen","Resource samples")}: {samples.Length}",
             $"VPX: {row.Environment?.VpxVersion??"—"} / {row.Environment?.Backend??"—"}",
             $"{T("Physische Button-Latenz","Physical button latency")}: {T("nicht gemessen","not measured")}"
