@@ -52,6 +52,8 @@ public sealed record FrameStream(string Application, string ProcessId, string Sw
     public int? DroppedFrames { get; init; }
     public int KnownDropStates { get; init; }
     public double? GpuActiveP95Ms { get; init; }
+    public double? CpuBusyP95Ms { get; init; }
+    public double? RenderCompleteP95Ms { get; init; }
     public double? PresentToDisplayP95Ms { get; init; }
     public string PresentMode { get; init; } = "";
     public string SyncInterval { get; init; } = "";
@@ -73,7 +75,8 @@ public static class PresentMonCsv
         if (app < 0 || pid < 0 || swap < 0 || present < 0)
             throw new InvalidDataException("Expected PresentMon console CSV with Application, ProcessID, SwapChainAddress and MsBetweenPresents.");
         int dropped = Col("Dropped"), gpu = Col("MsGPUActive"), latency = Col("MsUntilDisplayed"),
-            mode = Col("PresentMode"), sync = Col("SyncInterval");
+            mode = Col("PresentMode"), sync = Col("SyncInterval"), cpu = Col("MsCPUBusy"), render = Col("MsUntilRenderComplete");
+        if (gpu < 0) gpu = Col("MsGPUBusy");
         var groups = new Dictionary<(string App, string Pid, string Swap), Accumulator>();
         int rows = 0;
         while (!parser.EndOfData)
@@ -91,6 +94,8 @@ public static class PresentMonCsv
             if (dropped >= 0 && row[dropped] is "0" or "1") { g.KnownDrops++; if (wasDropped) g.Drops++; }
             if (!wasDropped && display >= 0 && TryInterval(row[display], out double d)) g.Display.Add(d); else g.MissingDisplay++;
             if (gpu >= 0 && TryInterval(row[gpu], out double active)) g.Gpu.Add(active);
+            if (cpu >= 0 && TryInterval(row[cpu], out double busy)) g.Cpu.Add(busy);
+            if (render >= 0 && TryInterval(row[render], out double complete)) g.Render.Add(complete);
             if (!wasDropped && latency >= 0 && TryInterval(row[latency], out double delay)) g.Latency.Add(delay);
             if (mode >= 0) g.Modes.Add(row[mode]);
             if (sync >= 0) g.Sync.Add(row[sync]);
@@ -99,7 +104,7 @@ public static class PresentMonCsv
             x.Value.Present.AsReadOnly(), x.Value.Display.AsReadOnly(), x.Value.InvalidPresent, x.Value.MissingDisplay)
             {
                 DroppedFrames = x.Value.KnownDrops == 0 ? null : x.Value.Drops, KnownDropStates = x.Value.KnownDrops,
-                GpuActiveP95Ms = Percentile(x.Value.Gpu), PresentToDisplayP95Ms = Percentile(x.Value.Latency),
+                GpuActiveP95Ms = Percentile(x.Value.Gpu), CpuBusyP95Ms = Percentile(x.Value.Cpu), RenderCompleteP95Ms = Percentile(x.Value.Render), PresentToDisplayP95Ms = Percentile(x.Value.Latency),
                 PresentMode = string.Join(" / ", x.Value.Modes.Order()), SyncInterval = string.Join(" / ", x.Value.Sync.Order())
             })
             .OrderByDescending(x => x.PresentIntervals.Count).ToArray();
@@ -119,6 +124,8 @@ public static class PresentMonCsv
         public List<double> Present { get; } = new();
         public List<double> Display { get; } = new();
         public List<double> Gpu { get; } = new();
+        public List<double> Cpu { get; } = new();
+        public List<double> Render { get; } = new();
         public List<double> Latency { get; } = new();
         public HashSet<string> Modes { get; } = new();
         public HashSet<string> Sync { get; } = new();
