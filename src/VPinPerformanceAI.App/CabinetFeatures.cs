@@ -145,6 +145,11 @@ internal sealed partial class MainWindow
         foreach (var window in auxiliary) window.UpdateText(value);
     }
 
+    private void AuxMetrics(FrameMetrics metrics, double hz, bool live)
+    {
+        foreach (var window in auxiliary) window.UpdateMetrics(metrics, hz, live, german);
+    }
+
     private void TargetHzMenu() => Page("hz", T("Ziel-Bildwiederholrate", "Target refresh rate"),
         new[] {60,75,100,120,144,165,180,200,240}.Select(hz => ($"{hz} Hz", (Action)(() => Save(settings with { TargetHz = hz })))));
 
@@ -168,6 +173,8 @@ internal sealed partial class MainWindow
         {
             status.Text = T("Keine aktuellen Daten. Starte zuerst eine Aufzeichnung.", "No current data. Start a recording first.");
             if (chartBox is not null) chartBox.Visibility = Visibility.Collapsed;
+            SetLiveGauge(null, settings.TargetHz);
+            AuxText("VPIN PERFORMANCE AI");
             return;
         }
         var streams = snapshot.Streams;
@@ -182,13 +189,15 @@ internal sealed partial class MainWindow
         if (streams.FirstOrDefault(s => StreamKey(s) == liveStream) is not { } stream || stream.Intervals.Length == 0)
         {
             status.Text = T("Warte auf gepufferte PresentMon-Frames.", "Waiting for buffered PresentMon frames.");
+            SetLiveGauge(null, settings.TargetHz);
             return;
         }
         var metrics = FrameAnalysis.Calculate(stream.Intervals, settings.TargetHz);
         status.Text = $"{metrics.AverageFps:F1} FPS • P99 {metrics.P99Ms:F1} ms • {metrics.Samples} {T("Intervalle", "intervals")}\n" +
             T("Present-Aufrufe; gepufferte Ausgabe kann verzögert sein.", "Present calls; buffered output may be delayed.");
         DrawChart(stream.Intervals, settings.TargetHz);
-        AuxText($"{metrics.AverageFps:F1} FPS   •   P99 {metrics.P99Ms:F1} ms");
+        SetLiveGauge(metrics, settings.TargetHz);
+        AuxMetrics(metrics, settings.TargetHz, true);
     }
 
     private static string StreamKey(LiveStream s) => $"{s.Name}|{s.Pid}|{s.SwapChain}";
@@ -197,9 +206,9 @@ internal sealed partial class MainWindow
         chart.Children.Clear();
         var max = Math.Max(1000 / hz * 2, points.Max());
         double Y(double x) => 160 - 145 * x / max;
-        var line = new Line { X1 = 0, X2 = 720, Y1 = Y(1000 / hz), Y2 = Y(1000 / hz), Stroke = Brushes.Goldenrod, StrokeThickness = 1 };
+        var line = new Line { X1 = 0, X2 = 720, Y1 = Y(1000 / hz), Y2 = Y(1000 / hz), Stroke = NeonVisuals.Blue, StrokeThickness = 1 };
         chart.Children.Add(line);
-        var plot = new Polyline { Stroke = Brushes.LightSkyBlue, StrokeThickness = 2 };
+        var plot = new Polyline { Stroke = NeonVisuals.Cyan, StrokeThickness = 2 };
         for (int i = 0; i < points.Count; i++)
             plot.Points.Add(new Point(i * 719.0 / Math.Max(1, points.Count - 1), Y(points[i])));
         chart.Children.Add(plot);
@@ -233,7 +242,8 @@ internal sealed partial class MainWindow
         };
         Page("benchmark", T("Benchmark-Ergebnis", "Benchmark result"), entries,
             $"{row.Table}\n{row.Metric} • {row.Hz} Hz • {row.Stream}");
-        AuxText($"{m.AverageFps:F1} FPS • P99 {m.P99Ms:F1} ms");
+        SetLiveGauge(m, row.Hz, false);
+        AuxMetrics(m, row.Hz, false);
     }
 
     private void AdvisorMenu(BenchmarkRow row) => Page("advisor", "AI ADVISOR", PerformanceAdvisor.Analyze(row.Metrics, row.Hz)
@@ -376,6 +386,7 @@ internal sealed partial class MainWindow
                 complete ? T("Sortiert nach Median-Anteil langsamer Frames, dann P99. Nur Messindikatoren; Unterschiede und Spielsituationen prüfen. Entscheidung bleibt beim Nutzer.",
                     "Ranked by median slow-frame fraction, then P99. Check differences and workloads; user decides.")
                 : T("Je mindestens zwei gültige, eindeutige A/B-Messungen benötigt.", "At least two valid unambiguous runs per A/B profile required."));
+            if (complete) ShowComparison(scores.Single(s => s.Profile == "Baseline"), scores.Single(s => s.Profile == m.Candidate.Name));
         }
         catch (Exception ex) { status.Text = ex.Message; }
     }
