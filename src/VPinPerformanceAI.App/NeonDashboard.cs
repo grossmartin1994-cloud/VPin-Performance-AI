@@ -100,7 +100,7 @@ internal sealed partial class MainWindow
             AddTile(tiles, "RAM", Value("RAM"));
             var screen = Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == settings.PlayfieldDevice) ?? Forms.Screen.PrimaryScreen;
             AddTile(tiles, "PLAYFIELD", screen is null ? "—" : $"{screen.Bounds.Width} × {screen.Bounds.Height}");
-            AddTile(tiles, T("ZIEL-FREQUENZ", "TARGET REFRESH"), $"{settings.TargetHz:0.##} Hz");
+            AddTile(tiles, T("ZIEL-FREQUENZ", "TARGET REFRESH"), $"{EffectiveHz:0.##} Hz" + (settings.AutoRefreshHz ? " • Auto" : ""));
             AddTile(tiles, "PRESENTMON", System.IO.File.Exists(settings.PresentMonPath) ? T("Konfiguriert", "Configured") : T("Nicht konfiguriert", "Not configured"));
             var last = await Task.Run(() => Benchmarks.Recent(1).FirstOrDefault());
             if (generation != visualGeneration || dashboardGauge is null || dashboardBody is null) return;
