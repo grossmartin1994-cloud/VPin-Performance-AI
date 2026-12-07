@@ -150,8 +150,33 @@ internal sealed partial class MainWindow
         foreach (var window in auxiliary) window.UpdateMetrics(metrics, hz, live, german);
     }
 
+    private double EffectiveHz => settings.AutoRefreshHz ? CabinetEnvironment.Playfield(settings.PlayfieldDevice)?.RefreshHz ?? settings.TargetHz : settings.TargetHz;
     private void TargetHzMenu() => Page("hz", T("Ziel-Bildwiederholrate", "Target refresh rate"),
-        new[] {60,75,100,120,144,165,180,200,240}.Select(hz => ($"{hz} Hz", (Action)(() => Save(settings with { TargetHz = hz })))));
+        new[] { (T("Automatisch vom Playfield", "Automatic from playfield"), (Action)(() => Save(settings with { AutoRefreshHz = true }))) }
+            .Concat(new[] {60,75,100,120,144,165,180,200,240}.Select(hz => ($"{hz} Hz", (Action)(() => Save(settings with { TargetHz = hz, AutoRefreshHz = false }))))),
+        $"{EffectiveHz:0.##} Hz • " + (settings.AutoRefreshHz ? T("Automatisch / Ersatzwert falls unbekannt", "Automatic / fallback if unavailable") : T("Manuell", "Manual")));
+
+    private void WatchMenu() => Page("watch", T("Automatische Spielmessung","Automatic session recording"), new (string,Action)[]
+    {
+        (T("Automatik starten","Start watcher"), () =>
+        {
+            try { if (!File.Exists(settings.PresentMonPath)) throw new FileNotFoundException("PresentMon missing."); SessionWatcher.Launch(); status.Text=T("Start angefordert. Status prüfen.","Start requested. Check status."); }
+            catch(Exception ex){ status.Text=ex.Message; }
+        }),
+        (T("Automatik stoppen","Stop watcher"), () => status.Text=SessionWatcher.RequestStop()?T("Stopp angefordert. Laufende Aufnahme darf enden.","Stop requested. Current capture may finish."):T("Keine Automatik aktiv.","Watcher not active.")),
+        (T("Status anzeigen","Show status"), () => { try { status.Text=File.Exists(SessionWatcher.Status)?File.ReadAllText(SessionWatcher.Status):"—"; } catch(Exception ex){status.Text=ex.Message;} })
+    }, T("Bekannte VPX-Prozesse, 30 s Aufwärmzeit, bis Tischende oder maximal 30 min. Keine automatische Konfigurationsänderung.",
+         "Known VPX processes, 30 s warm-up, until process exit or at most 30 min. No automatic settings writes."));
+
+    private void GoalMenu() => Page("goal",T("Optimierungsziel","Optimization goal"),Enum.GetValues<OptimizationGoal>().Select(goal =>
+        (goal.ToString() + (goal==settings.Goal?" ✓":""),(Action)(() => { if(goal==OptimizationGoal.Custom) CustomGoal(); else Save(settings with {Goal=goal}); }))));
+    private void CustomGoal() => Page("custom-goal",T("Eigene Gewichtung","Custom weights"),new (string,Action)[]
+    {
+        ("FPS 50% / P99 30% / Slow 20%",()=>Save(settings with {Goal=OptimizationGoal.Custom,CustomWeights=new(.5,.3,.2,0)})),
+        ("FPS 20% / P99 50% / Slow 30%",()=>Save(settings with {Goal=OptimizationGoal.Custom,CustomWeights=new(.2,.5,.3,0)})),
+        ("FPS 25% / P99 25% / Slow 10% / Quality 40%",()=>Save(settings with {Goal=OptimizationGoal.Custom,CustomWeights=new(.25,.25,.1,.4)}))
+    },T("Qualität = relative Einstellungsheuristik, nicht gemessen. Competitive = Frame-Proxy, keine Button-Latenz.",
+        "Quality is a relative settings heuristic, not measured. Competitive is a frame proxy, not button latency."));
 
     private void HideLiveChart()
     {
@@ -192,12 +217,12 @@ internal sealed partial class MainWindow
             SetLiveGauge(null, settings.TargetHz);
             return;
         }
-        var metrics = FrameAnalysis.Calculate(stream.Intervals, settings.TargetHz);
+        var metrics = FrameAnalysis.Calculate(stream.Intervals, EffectiveHz);
         status.Text = $"{metrics.AverageFps:F1} FPS • P99 {metrics.P99Ms:F1} ms • {metrics.Samples} {T("Intervalle", "intervals")}\n" +
             T("Present-Aufrufe; gepufferte Ausgabe kann verzögert sein.", "Present calls; buffered output may be delayed.");
-        DrawChart(stream.Intervals, settings.TargetHz);
-        SetLiveGauge(metrics, settings.TargetHz);
-        AuxMetrics(metrics, settings.TargetHz, true);
+        DrawChart(stream.Intervals, EffectiveHz);
+        SetLiveGauge(metrics, EffectiveHz);
+        AuxMetrics(metrics, EffectiveHz, true);
     }
 
     private static string StreamKey(LiveStream s) => $"{s.Name}|{s.Pid}|{s.SwapChain}";
@@ -236,6 +261,7 @@ internal sealed partial class MainWindow
         {
             ($"{m.AverageFps:F2} FPS • 1% Low {m.OnePercentLowFps:F2}", () => {}),
             ($"P95 {m.P95Ms:F2} ms • P99 {m.P99Ms:F2} ms • {m.SlowFrames} {T("langsame Frames", "slow frames")}", () => {}),
+            (T("Erweiterte Messwerte / Sensoren", "Extended metrics / sensors"), () => DetailMetrics(row)),
             (T("AI Advisor", "AI Advisor"), () => AdvisorMenu(row)),
             (T("Lokale Profilbewertung", "Local profile ranking"), () => LearningMenu(row)),
             (T("Messdatei öffnen / auswerten", "Analyze capture file"), () => RefreshMenu(row.Capture))
@@ -246,15 +272,53 @@ internal sealed partial class MainWindow
         AuxMetrics(m, row.Hz, false);
     }
 
-    private void AdvisorMenu(BenchmarkRow row) => Page("advisor", "AI ADVISOR", PerformanceAdvisor.Analyze(row.Metrics, row.Hz)
+    private void AdvisorMenu(BenchmarkRow row) => Page("advisor", "AI ADVISOR", CabinetDiagnostics.Analyze(row.Metrics, row.Hz, ReadResources(row), row.GpuBusyP95, row.DisplayLatencyP95, row.Dropped, row.KnownDropStates)
         .Select(a => (german ? a.German : a.English, (Action)(() => status.Text = german ? a.German : a.English))),
         T("Regelbasierte Hinweise aus Messwerten. Keine bewiesene CPU/GPU-Diagnose.", "Rule-based advice from measured values. No proven CPU/GPU diagnosis."));
+
+    private static ResourceSample[] ReadResources(BenchmarkRow row)
+    {
+        try { return System.Text.Json.JsonSerializer.Deserialize<ResourceSample[]>(File.ReadAllText(row.ResourceFile)) ?? Array.Empty<ResourceSample>(); }
+        catch(Exception) { return Array.Empty<ResourceSample>(); }
+    }
+    private void DetailMetrics(BenchmarkRow row)
+    {
+        string N(double? value,string unit="")=>value is double v?$"{v:F2}{unit}":T("Nicht verfügbar","Unavailable");
+        var m=row.Metrics;
+        var samples=ReadResources(row);
+        double? Average(Func<ResourceSample,double?> f)
+        {
+            var valid=samples.Select(f).Where(v=>v.HasValue).Select(v=>v!.Value).ToArray();
+            return valid.Length==0?null:valid.Average();
+        }
+        var lines=new List<string>{
+            $"{T("Zuordnung","Attribution")}: {row.Attribution?.Role??"unknown"} ({row.Attribution?.Confidence??"none"})",
+            $"P99.9: {N(m.P999Ms>0?m.P999Ms:null," ms")} • 0.1% Low: {N(m.PointOnePercentLowFps>0?m.PointOnePercentLowFps:null," FPS")}",
+            $"{T("Ruckler-Episoden","Slow-frame episodes")}: {(m.DurationSeconds>0?$"{m.StutterEpisodes} / {m.EpisodesPerMinute:F1} min⁻¹":"—")}",
+            $"{T("Verworfene Presents","Dropped presents")}: {row.Dropped?.ToString()??"—"} / {row.KnownDropStates}",
+            $"GPU Active P95: {N(row.GpuBusyP95," ms")}",
+            $"Present → Display P95: {N(row.DisplayLatencyP95," ms")}",
+            $"PresentMode: {row.PresentMode} • SyncInterval: {row.SyncInterval}",
+            $"CPU: {N(Average(s=>s.CpuPercent)," %")} • {T("stärkster logischer Kern","peak logical core")}: {N(Average(s=>s.PeakCorePercent)," %")}",
+            $"CPU MHz: {N(Average(s=>s.CpuMHz))}",
+            $"GPU 3D: {N(Average(s=>s.Gpu3DPercent)," %")} • Video Decode: {N(Average(s=>s.VideoDecodePercent)," %")}",
+            $"GPU Dedicated: {N(Average(s=>s.DedicatedGpuMiB)," MiB")} • Commit RAM: {N(Average(s=>s.RamPercent)," %")}",
+            $"Disk: {N(Average(s=>s.DiskBytesPerSecond)," B/s")}",
+            $"{T("Hardware-Abfragen","Resource samples")}: {samples.Length}",
+            $"VPX: {row.Environment?.VpxVersion??"—"} / {row.Environment?.Backend??"—"}",
+            $"{T("Physische Button-Latenz","Physical button latency")}: {T("nicht gemessen","not measured")}"
+        };
+        lines.AddRange(samples.SelectMany(s=>s.ProcessCpuPercent).GroupBy(x=>x.Key).OrderByDescending(g=>g.Average(x=>x.Value)).Take(12)
+            .Select(g=>$"{g.Key}: CPU {g.Average(x=>x.Value):F1}%"));
+        Page("detail-metrics",T("Messdetails","Measurement details"),lines.Select(s=>(s,(Action)(()=>status.Text=s))),
+            T("Systemweite Sensoren sind Hinweise, keine ursächliche Zuordnung. Fehlende Daten werden nicht ersetzt.","System-wide counters are evidence, not causal attribution. Missing values are not invented."));
+    }
 
     private void LearningMenu(BenchmarkRow row)
     {
         try
         {
-            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), row.Table, row.Context, row.Metric, row.Hz);
+            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), row.Table, row.Context, row.Metric, row.Hz, settings.Goal, settings.Goal == OptimizationGoal.Custom ? settings.CustomWeights : null, true);
             Page("learning", T("Lokale Profilbewertung", "Local profile ranking"), scores.Select(s =>
                 ($"{s.Profile} • {s.Runs} {T("Tests", "runs")} • P99 {s.MedianP99:F1} ms • {s.MedianSlowRate:P1}",
                  (Action)(() => status.Text = s.Profile))),
@@ -378,13 +442,13 @@ internal sealed partial class MainWindow
         try
         {
             var m = SafeOptimizer.ReadManifest(directory);
-            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), m.Table, "AB:" + Path.GetFileName(directory), "present", settings.TargetHz);
+            var scores = LocalLearning.Rank(Benchmarks.Recent(5000), m.Table, "AB:" + Path.GetFileName(directory), "display", EffectiveHz, settings.Goal, settings.Goal == OptimizationGoal.Custom ? settings.CustomWeights : null, true);
             var complete = scores.Any(s => s.Profile == "Baseline") && scores.Any(s => s.Profile == m.Candidate.Name);
             Page("trial-results", T("A/B-Vergleich", "A/B comparison"), scores.Select(s =>
                 ($"{s.Profile} • {s.Runs}x • P99 {s.MedianP99:F2} ms • {s.MedianSlowRate:P1} {(german ? "langsam" : "slow")}",
                  (Action)(() => status.Text = s.Profile))),
-                complete ? T("Sortiert nach Median-Anteil langsamer Frames, dann P99. Nur Messindikatoren; Unterschiede und Spielsituationen prüfen. Entscheidung bleibt beim Nutzer.",
-                    "Ranked by median slow-frame fraction, then P99. Check differences and workloads; user decides.")
+                complete ? T("Sortiert nach gewähltem Optimierungsziel. Nur Messindikatoren; Unterschiede und Spielsituationen prüfen. Entscheidung bleibt beim Nutzer.",
+                    "Ranked by selected optimization goal. Check differences and workloads; user decides.")
                 : T("Je mindestens zwei gültige, eindeutige A/B-Messungen benötigt.", "At least two valid unambiguous runs per A/B profile required."));
             if (complete) ShowComparison(scores.Single(s => s.Profile == "Baseline"), scores.Single(s => s.Profile == m.Candidate.Name));
         }
