@@ -68,7 +68,7 @@ public static class PerformanceAdvisor
     }
 }
 
-public sealed record ProfileEvidence(string Profile, int Runs, double MedianP99, double MedianSlowRate);
+public sealed record ProfileEvidence(string Profile, int Runs, double MedianP99, double MedianSlowRate, double MedianFps);
 public static class LocalLearning
 {
     // Only compare an explicitly chosen context, same table, metric and target Hz. Require repeated runs.
@@ -85,7 +85,7 @@ public static class LocalLearning
             .GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Where(x => x.Count() == 1).Select(x => x.Single()).ToArray())
             .Where(g => g.Length >= 2)
             .Select(g => new ProfileEvidence(g[0].Profile, g.Length, Median(g.Select(r => r.Metrics.P99Ms)),
-                Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples))))
+                Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples)), Median(g.Select(r => r.Metrics.AverageFps))))
             .OrderBy(x => x.MedianSlowRate).ThenBy(x => x.MedianP99).ToArray();
     }
 }
