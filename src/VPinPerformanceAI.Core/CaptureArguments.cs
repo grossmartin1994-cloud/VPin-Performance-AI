@@ -10,9 +10,9 @@ public static class CaptureArguments
         "VPinballX_BGFX64.exe"
     });
 
-    public static string[] Build(string output, string session, int seconds, int delay, IEnumerable<string>? targets = null)
+    public static string[] Build(string output, string session, int seconds, int delay, IEnumerable<string>? targets = null, int? processId = null)
     {
-        if (seconds < 10 || seconds > 300) throw new ArgumentOutOfRangeException(nameof(seconds));
+        if (seconds < 10 || seconds > (processId.HasValue ? 1800 : 300)) throw new ArgumentOutOfRangeException(nameof(seconds));
         if (delay < 0 || delay > 60) throw new ArgumentOutOfRangeException(nameof(delay));
         if (string.IsNullOrWhiteSpace(output) || !Path.IsPathFullyQualified(output))
             throw new ArgumentException("Absolute output path required.", nameof(output));
@@ -28,7 +28,13 @@ public static class CaptureArguments
             "--session_name", session, "--output_file", output, "--timed", seconds.ToString(CultureInfo.InvariantCulture),
             "--terminate_after_timed" };
         if (delay > 0) { args.Add("--delay"); args.Add(delay.ToString(CultureInfo.InvariantCulture)); }
-        foreach (var name in names) { args.Add("--process_name"); args.Add(name); }
+        if (processId is int pid)
+        {
+            if (pid <= 0) throw new ArgumentOutOfRangeException(nameof(processId));
+            args.Add("--process_id"); args.Add(pid.ToString(CultureInfo.InvariantCulture));
+            args.Add("--terminate_on_proc_exit");
+        }
+        else foreach (var name in names) { args.Add("--process_name"); args.Add(name); }
         return args.ToArray();
     }
 }
