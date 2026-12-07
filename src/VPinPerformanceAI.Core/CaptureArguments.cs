@@ -10,6 +10,8 @@ public static class CaptureArguments
         "VPinballX_BGFX64.exe"
     });
 
+    public static readonly IReadOnlyList<string> AuxiliaryTargets = Array.AsReadOnly(new[] { "PinUPPlayer.exe", "B2SBackglassServerEXE.exe", "DmdDevice.exe", "DmdExt.exe" });
+
     public static string[] Build(string output, string session, int seconds, int delay, IEnumerable<string>? targets = null, int? processId = null)
     {
         if (seconds < 10 || seconds > (processId.HasValue ? 1800 : 300)) throw new ArgumentOutOfRangeException(nameof(seconds));
