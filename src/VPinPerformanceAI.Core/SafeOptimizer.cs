@@ -12,7 +12,10 @@ public static class SafeOptimizer
     public static readonly IReadOnlyList<OptimizationCandidate> Candidates = Array.AsReadOnly(new[]
     {
         new OptimizationCandidate("AO static", "DynamicAO", "0", "Test static ambient occlusion"),
-        new OptimizationCandidate("AO disabled", "DisableAO", "1", "Test without ambient occlusion")
+        new OptimizationCandidate("AO disabled", "DisableAO", "1", "Test without ambient occlusion"),
+        new OptimizationCandidate("SSR disabled", "SSRefl", "0", "Test without screen-space reflections"),
+        new OptimizationCandidate("Playfield reflections disabled", "PFReflection", "0", "Test without playfield reflections"),
+        new OptimizationCandidate("Post-process AA disabled", "FXAA", "0", "Test without post-process AA")
     });
 
     public static string BuildPreview(string original, OptimizationCandidate candidate)
