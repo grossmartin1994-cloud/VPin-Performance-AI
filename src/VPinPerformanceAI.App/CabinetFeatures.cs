@@ -297,6 +297,7 @@ internal sealed partial class MainWindow
             $"{T("Ruckler-Episoden","Slow-frame episodes")}: {(m.DurationSeconds>0?$"{m.StutterEpisodes} / {m.EpisodesPerMinute:F1} min⁻¹":"—")}",
             $"{T("Verworfene Presents","Dropped presents")}: {row.Dropped?.ToString()??"—"} / {row.KnownDropStates}",
             $"GPU Active P95: {N(row.GpuBusyP95," ms")}",
+            $"CPU Busy P95: {N(row.CpuBusyP95," ms")} • Render Complete P95: {N(row.RenderCompleteP95," ms")}",
             $"Present → Display P95: {N(row.DisplayLatencyP95," ms")}",
             $"PresentMode: {row.PresentMode} • SyncInterval: {row.SyncInterval}",
             $"CPU: {N(Average(s=>s.CpuPercent)," %")} • {T("stärkster logischer Kern","peak logical core")}: {N(Average(s=>s.PeakCorePercent)," %")}",
@@ -434,8 +435,8 @@ internal sealed partial class MainWindow
                 catch (Exception ex) { status.Text = ex.Message; }
             }),
             (T("Abbrechen", "Cancel"), () => OptimizationRun(directory))
-        }, T("Starte innerhalb von 30 Sekunden exakt diesen Tisch in Popper. Spiele vergleichbare Situationen. Treiber, VPX-Version, Bildschirm und sonstige Optionen nicht ändern.",
-               "Launch exactly this table in Popper within 30 seconds. Play comparable situations. Keep driver, VPX version, display and other settings unchanged."));
+        }, T("Stoppe zuerst die automatische Spielmessung. Starte innerhalb von 30 Sekunden exakt diesen Tisch in Popper. Spiele vergleichbare Situationen. Treiber, VPX-Version, Bildschirm und sonstige Optionen nicht ändern.",
+               "Stop automatic recording first. Launch exactly this table in Popper within 30 seconds. Play comparable situations. Keep driver, VPX version, display and other settings unchanged."));
 
     private void TrialResults(string directory)
     {
