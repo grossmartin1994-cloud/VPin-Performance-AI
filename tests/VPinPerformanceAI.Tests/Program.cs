@@ -96,5 +96,12 @@ try
     Require(File.Exists(Path.ChangeExtension(noIni, ".ini")), "Create table override only");
     SafeOptimizer.ApplyOrRestore(created, root, true);
     Require(!File.Exists(Path.ChangeExtension(noIni, ".ini")), "Restore originally absent override");
+    var healthy = FrameAnalysis.Calculate(Enumerable.Repeat(1000.0 / 60, 600), 60);
+    var unstable = FrameAnalysis.Calculate(Enumerable.Repeat(1000.0 / 60, 590).Concat(Enumerable.Repeat(55.0, 10)), 60);
+    Require(PerformanceScore.Calculate(healthy, 60) is double high && high > 99.9, "Stable frame delivery score");
+    Require(PerformanceScore.Calculate(unstable, 60) is double low && low < 90, "Frame score penalizes P99 spikes");
+    Require(PerformanceScore.Calculate(stable, 60) is null, "No score for too few frames");
+    Require(PerformanceScore.Calculate(healthy, double.NaN) is null, "No score for invalid target");
+    Require(ranks[0].MedianFps > ranks[1].MedianFps, "A/B median FPS from stored measurements");
 }
 finally { Directory.Delete(root, recursive: true); }
