@@ -134,5 +134,16 @@ try
     Require(LocalLearning.Rank(evidence.Append(Evidence("z","Candidate",longBad,env with {SettingsHash="candidate:other"})),"table.vpx","same-workload","display",60,requireEnvironment:true).Length==0,"Global configuration change rejected");
     Require(OptimizationPolicy.Score(longGood,60,1,OptimizationPolicy.Weights(OptimizationGoal.Balanced)) >
         OptimizationPolicy.Score(longBad,60,.7,OptimizationPolicy.Weights(OptimizationGoal.Balanced)),"Goal score uses measured evidence");
+    var crossTable = new List<BenchmarkRow>();
+    foreach(var tableName in new[]{"table-a.vpx","table-b.vpx"})
+    {
+        for(int i=0;i<2;i++)
+        {
+            crossTable.Add(Evidence(tableName+"-base-"+i,"Baseline",longBad,env) with { Table=tableName,Context="AB:"+tableName });
+            crossTable.Add(Evidence(tableName+"-test-"+i,"Candidate",longGood,env with {SettingsHash="candidate:global"}) with { Table=tableName,Context="AB:"+tableName });
+        }
+    }
+    Require(LocalLearning.Prioritize(crossTable,env,60).SequenceEqual(new[]{"Candidate"}),"Matched two-table candidate learning");
+    Require(LocalLearning.Prioritize(crossTable,env with {Driver="new driver"},60).Length==0,"No cross-driver transfer");
 }
 finally { Directory.Delete(root, recursive: true); }
