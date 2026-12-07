@@ -130,11 +130,11 @@ internal sealed partial class MainWindow
         panel.Children.Add(NeonVisuals.Card(body));
     }
 
-    private void SetLiveGauge(FrameMetrics? metrics, double hz)
+    private void SetLiveGauge(FrameMetrics? metrics, double hz, bool live = true)
     {
         if (liveGauge is null) return;
         liveGauge.Visibility = metrics is null ? Visibility.Collapsed : Visibility.Visible;
-        liveGauge.SetMetrics(metrics, hz, T("LIVE FRAME-SCORE", "LIVE FRAME SCORE"), T("Zu wenige Messwerte", "Insufficient samples"), IsActive);
+        liveGauge.SetMetrics(metrics, hz, live ? T("LIVE FRAME-SCORE", "LIVE FRAME SCORE") : "FRAME-SCORE", T("Zu wenige Messwerte", "Insufficient samples"), IsActive);
     }
 
     private void ShowComparison(ProfileEvidence baseline, ProfileEvidence candidate)
