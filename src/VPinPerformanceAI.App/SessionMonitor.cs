@@ -16,8 +16,14 @@ internal sealed record CaptureIdentity(string Table, string Context, string Prof
 internal sealed record LiveStream(string Name, string Pid, string SwapChain, double[] Intervals);
 internal sealed record LiveSnapshot(string Capture, DateTimeOffset Updated, LiveStream[] Streams);
 
-internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<string> targets)
+internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<string> targets, MonitorMode? playfield = null, string captureType = "timed")
 {
+    private readonly Dictionary<string,CaptureEnvironment> environments = new();
+    private readonly HashSet<string> onPlayfield = new();
+    private readonly List<ResourceSample> resources = new();
+    private System.Threading.Tasks.Task<ResourceSample>? resourceTask;
+    private DateTimeOffset nextResource;
+    private DateTimeOffset nextObserve;
     private readonly HashSet<string> targetNames = new(targets, StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> observed = new();
     private readonly Dictionary<(string Name, string Pid, string Swap), Queue<double>> rolling = new();
@@ -26,7 +32,18 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
     private static string SnapshotFile => Path.Combine(CaptureWorker.DataFolder, "live.json");
     public void Tick()
     {
-        try { Observe(); } catch (Exception) { }
+        var now = DateTimeOffset.UtcNow;
+        if (now >= nextObserve) { nextObserve = now.AddSeconds(5); try { Observe(); } catch (Exception) { } }
+        if (resourceTask?.IsCompleted == true)
+        {
+            if (resourceTask.IsCompletedSuccessfully && resources.Count < 400) resources.Add(resourceTask.Result);
+            resourceTask = null;
+        }
+        if (resourceTask is null && now >= nextResource)
+        {
+            nextResource = now.AddSeconds(5);
+            resourceTask = System.Threading.Tasks.Task.Run(ResourceProbe.Read);
+        }
         try
         {
             if (!ReadNewLines()) return;
@@ -57,6 +74,11 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
                 var path = TablePath(row["CommandLine"] as string);
                 if (!observed.TryGetValue(pid, out var paths)) observed[pid] = paths = new(StringComparer.OrdinalIgnoreCase);
                 paths.Add(path ?? "");
+                if (path is not null && int.TryParse(pid,out var processId))
+                {
+                    if (!environments.ContainsKey(pid)) environments[pid] = CabinetEnvironment.Describe(path,processId,playfield);
+                    if (playfield is not null && CabinetEnvironment.WindowOnMonitor(processId,playfield.Device)) onPlayfield.Add(pid);
+                }
             }
         }
     }
@@ -122,18 +144,28 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
     {
         var streams = PresentMonCsv.Read(completedCsv);
         var store = new BenchmarkStore(Path.Combine(CaptureWorker.DataFolder, "benchmarks.sqlite"));
-        var pids = streams.Select(s => s.ProcessId).Distinct().ToArray();
-        // Only assign an absolute table path if one captured process was observed with an unambiguous path.
-        string table = pids.Length == 1 && observed.TryGetValue(pids[0], out var paths) && paths.Count == 1
-            ? paths.Single() : "";
+        if (resourceTask?.IsCompletedSuccessfully == true && resources.Count < 400) resources.Add(resourceTask.Result);
+        var resourceFile = Path.ChangeExtension(completedCsv,".resources.json");
+        WriteJson(resourceFile, resources);
         foreach (var s in streams)
         {
+            bool known = CaptureArguments.DefaultTargets.Contains(Path.GetFileName(s.Application),StringComparer.OrdinalIgnoreCase) || observed.ContainsKey(s.ProcessId);
+            string table = known && observed.TryGetValue(s.ProcessId,out var paths) && paths.Count == 1 ? paths.Single() : "";
+            bool aux = !known && (s.Application.Contains("PinUP",StringComparison.OrdinalIgnoreCase) || s.Application.Contains("B2S",StringComparison.OrdinalIgnoreCase) || s.Application.Contains("Dmd",StringComparison.OrdinalIgnoreCase));
+            var role = CabinetMeasurement.Assess(s,streams.Count(x=>x.ProcessId==s.ProcessId),onPlayfield.Contains(s.ProcessId),known,aux);
             string key = s.Application + "|" + s.ProcessId + "|" + s.SwapChain;
             foreach (var (metric, intervals) in new[] { ("present", s.PresentIntervals), ("display", s.DisplayIntervals) })
             {
                 if (intervals.Count == 0) continue;
                 var row = new BenchmarkRow(captureId + "|" + key + "|" + metric, completedCsv,
-                    table, context, profile, key, metric, hz, FrameAnalysis.Calculate(intervals, hz), DateTimeOffset.UtcNow);
+                    table, context, profile, key, metric, hz, FrameAnalysis.Calculate(intervals, hz), DateTimeOffset.UtcNow)
+                {
+                    Environment = !string.IsNullOrEmpty(table) && environments.TryGetValue(s.ProcessId,out var env) ? env : null,
+                    Attribution = role, Dropped = s.DroppedFrames, KnownDropStates = s.KnownDropStates,
+                    GpuBusyP95 = s.GpuActiveP95Ms, DisplayLatencyP95 = s.PresentToDisplayP95Ms,
+                    PresentMode = s.PresentMode, SyncInterval = s.SyncInterval, ResourceFile = resourceFile,
+                    MissingIntervals = metric == "present" ? s.InvalidPresent : s.MissingDisplay, CaptureType = captureType
+                };
                 store.Save(row);
             }
         }
