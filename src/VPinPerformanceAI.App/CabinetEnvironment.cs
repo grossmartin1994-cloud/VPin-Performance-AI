@@ -148,6 +148,38 @@ internal static class ResourceProbe
                 ||name.StartsWith("VPinPerformanceAI",StringComparison.OrdinalIgnoreCase)||name.StartsWith("PresentMon",StringComparison.OrdinalIgnoreCase))
                 if(Number(r,"PercentProcessorTime") is double n) processes[name]=n/Math.Max(1,Environment.ProcessorCount);
         });
-        return new(DateTimeOffset.UtcNow,cpu,peak,ram,gpu,video,vram,disk,processes) { CpuMHz=mhz };
+        double? cpuTemp=null,gpuTemp=null,gpuClock=null,gpuPower=null;
+        // Optional sensors from an already running LibreHardwareMonitor WMI provider.
+        // No driver installation, service changes, elevation or dependency on its availability.
+        try
+        {
+            var monitors=Process.GetProcessesByName("LibreHardwareMonitor");
+            bool available=monitors.Length>0;
+            foreach(var p in monitors) p.Dispose();
+            if(available)
+            {
+                using var sensorSearch=new ManagementObjectSearcher(@"root\LibreHardwareMonitor","SELECT Identifier, SensorType, Name, Value FROM Sensor");
+                sensorSearch.Options.Timeout=TimeSpan.FromSeconds(1);
+                using var sensorRows=sensorSearch.Get();
+                foreach(ManagementObject sensor in sensorRows)
+                {
+                    using(sensor)
+                    {
+                        var id=sensor["Identifier"]?.ToString()??"";
+                        var name=sensor["Name"]?.ToString()??"";
+                        var type=sensor["SensorType"]?.ToString()??"";
+                        if(Number(sensor,"Value") is not double value || !double.IsFinite(value)) continue;
+                        bool isGpu=id.StartsWith("/gpu-",StringComparison.OrdinalIgnoreCase);
+                        bool isCpu=id.Contains("/cpu/",StringComparison.OrdinalIgnoreCase)||id.StartsWith("/amdcpu",StringComparison.OrdinalIgnoreCase)||id.StartsWith("/intelcpu",StringComparison.OrdinalIgnoreCase);
+                        if(type=="Temperature" && isCpu && (name.Contains("Package",StringComparison.OrdinalIgnoreCase)||name.Contains("Tctl",StringComparison.OrdinalIgnoreCase))) cpuTemp=Math.Max(cpuTemp??value,value);
+                        if(type=="Temperature" && isGpu && name.Equals("GPU Core",StringComparison.OrdinalIgnoreCase)) gpuTemp=Math.Max(gpuTemp??value,value);
+                        if(type=="Clock" && isGpu && name.Equals("GPU Core",StringComparison.OrdinalIgnoreCase)) gpuClock=Math.Max(gpuClock??value,value);
+                        if(type=="Power" && isGpu && name.Contains("Package",StringComparison.OrdinalIgnoreCase)) gpuPower=Math.Max(gpuPower??value,value);
+                    }
+                }
+            }
+        }
+        catch(Exception) {}
+        return new(DateTimeOffset.UtcNow,cpu,peak,ram,gpu,video,vram,disk,processes) { CpuMHz=mhz, CpuTempC=cpuTemp, GpuTempC=gpuTemp, GpuMHz=gpuClock, GpuPowerW=gpuPower };
     }
 }
