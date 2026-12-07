@@ -6,7 +6,7 @@ Intelligent performance analysis and automatic graphics optimization for Virtual
 - Offline WPF desktop/cabinet prototype, German and English, four configurable keyboard-encoder buttons.
 - Read-only hardware detection and VPX folder scan.
 - Import real PresentMon console CSV data in either UI. Select a process/swapchain, target Hz and present/display interval metric. Reports average FPS, 1% low, P50/P95/P99, and frames above 1.5 times the refresh budget; counts missing/invalid intervals.
-- v0.2.0-preview.1: timed background PresentMon capture, cabinet launch/cancel/status menu, and optional command-line integration. Live dashboards, automatic table attribution, optimizer, joystick input, full multi-screen integration and local benchmark history remain future work.
+- v0.3.0 preview: live frame-interval chart, best-effort automatic table attribution, WinMM joystick mapping, local SQLite benchmark history, rule-based advisor, guided A/B graphics tests and local profile ranking, optional Backglass/LCD-DMD output. Cabinet compatibility and measurement overhead still require real-hardware tests.
 
 ### Background capture (preview)
 
@@ -20,10 +20,23 @@ Optional explicit Popper integration (place before launching VPX in a backed-up 
 ```bat
 start "" "C:\vPinball\VPinPerformanceAI\VPinPerformanceAI.exe" --capture-vpx --seconds 120 --delay 15
 ```
-The optional `--process-name custom.exe` argument may be repeated for nonstandard VPX executable names. `--stop-capture` requests cancellation of our own unique ETW session. One background capture at a time. No live dashboard or verified gameplay/table attribution yet. PresentMon permissions and real cabinet behavior require testing; errors are logged locally to capture-status.txt. A bounded recording is not automatically a complete gameplay benchmark.
+The optional `--process-name custom.exe` argument may be repeated for nonstandard VPX executable names. `--stop-capture` requests cancellation of our own unique ETW session. One background capture at a time. The live dashboard displays buffered PresentMon intervals when the data are fresh; table attribution is best effort using VPX process command lines and remains unknown when ambiguous. PresentMon permissions and real cabinet behavior require testing; errors are logged locally to capture-status.txt. A bounded recording is not automatically a complete gameplay benchmark.
 
 ### CSV import
 Capture a session using the free PresentMon console tool (see https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md). The supported schema requires Application, ProcessID, SwapChainAddress and MsBetweenPresents; MsBetweenDisplayChange is optional. The program separates streams and does not assume which swapchain is the playfield. For cabinet-only import, copy the CSV into `%LOCALAPPDATA%\VPinPerformanceAI\captures` beforehand. Desktop mode also provides a file picker. Choose the target refresh rate. Present intervals measure API submissions, not necessarily displayed frames. The slow-frame threshold is a heuristic, not a diagnosis. No game files are modified.
+
+### New cabinet and optimization functions
+
+- **Live performance:** Reopen the application while recording, select the live menu and a process/swapchain. Charts represent recent PresentMon intervals; delayed CSV flushing can prevent real-time updates. The UI does not claim that a stream is the playfield.
+- **Benchmark history:** Completed background captures store frame statistics per stream locally in `%LOCALAPPDATA%\VPinPerformanceAI\benchmarks.sqlite`. Absolute VPX paths are detected where the command line and process identity are unambiguous. Unknown tables remain unknown.
+- **Joystick:** Map four digital buttons (left/right flipper, start, exit). Uses WinMM-compatible controllers; keyboard mapping remains supported. DirectInput/XInput-specific and physical-cabinet compatibility are not yet verified.
+- **Backglass/LCD DMD:** Assign separate monitors. Optional displays show status and FPS/percentile summaries while the cabinet menu is active. Windows close when the menu loses activation; no physical DMD support or gameplay overlay.
+- **AI Advisor:** Deterministic recommendations based on actual recorded frame statistics. No language model, external inference, or causal CPU/GPU diagnosis.
+- **Auto Optimizer preview:** Choose a table, generate a VPX 10.8 table-specific ambient occlusion candidate, review and explicitly apply it when VPX is closed. Only the allowed graphics key is edited; original INI bytes and checksums are preserved. Rollback refuses to overwrite externally changed settings. Confirm that your actual VPX build supports the setting; no global or registry writes. Other VPX versions and the full parameter search are not yet supported.
+- **Local learning:** Run baseline and candidate tests twice each, with matching scene, duration, target Hz, VPX version, driver and hardware. The application ranks comparable measurements by slow-frame proportion and P99. This is local evidence-based ranking, not a trained neural model. No automatic selection or application. Multiple streams or missing table attribution are excluded from ranking.
+- The current A/B workflow returns to PinUP Popper for manual table launch. Fully autonomous repeated table launching, version detection and rollback after every possible crash are not yet implemented.
+
+Official references: https://github.com/vpinball/vpinball/blob/master/docs/FileLayout.md and https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md .
 
 ### Build and cost guard
 Public repository Windows CI runs on main code changes using standard Windows runners, with concurrency cancellation, a 10-minute job timeout and three-day artifact retention. No paid runner, service or API. Manual builds are also supported. Build locally with .NET 10 SDK on Windows:
