@@ -4,7 +4,20 @@ using System.Text.Json;
 namespace VPinPerformanceAI.Core;
 
 public sealed record BenchmarkRow(string Id, string Capture, string Table, string Context, string Profile,
-    string Stream, string Metric, double Hz, FrameMetrics Metrics, DateTimeOffset RecordedAt);
+    string Stream, string Metric, double Hz, FrameMetrics Metrics, DateTimeOffset RecordedAt)
+{
+    public CaptureEnvironment? Environment { get; init; }
+    public StreamAssessment? Attribution { get; init; }
+    public int? Dropped { get; init; }
+    public int KnownDropStates { get; init; }
+    public double? GpuBusyP95 { get; init; }
+    public double? DisplayLatencyP95 { get; init; }
+    public string PresentMode { get; init; } = "";
+    public string SyncInterval { get; init; } = "";
+    public string ResourceFile { get; init; } = "";
+    public int MissingIntervals { get; init; }
+    public string CaptureType { get; init; } = "";
+}
 
 public sealed class BenchmarkStore(string file)
 {
@@ -68,11 +81,14 @@ public static class PerformanceAdvisor
     }
 }
 
-public sealed record ProfileEvidence(string Profile, int Runs, double MedianP99, double MedianSlowRate, double MedianFps);
+public sealed record ProfileEvidence(string Profile, int Runs, double MedianP99, double MedianSlowRate, double MedianFps)
+{
+    public double? GoalScore { get; init; }
+}
 public static class LocalLearning
 {
     // Only compare an explicitly chosen context, same table, metric and target Hz. Require repeated runs.
-    public static ProfileEvidence[] Rank(IEnumerable<BenchmarkRow> rows, string table, string context, string metric, double hz)
+    public static ProfileEvidence[] Rank(IEnumerable<BenchmarkRow> rows, string table, string context, string metric, double hz, OptimizationGoal goal = OptimizationGoal.Balanced, GoalWeights? custom = null, bool requireEnvironment = false)
     {
         if (string.IsNullOrWhiteSpace(table) || string.IsNullOrWhiteSpace(context)) return Array.Empty<ProfileEvidence>();
         double Median(IEnumerable<double> xs)
@@ -80,12 +96,20 @@ public static class LocalLearning
             var a = xs.OrderBy(x => x).ToArray();
             return (a[(a.Length - 1) / 2] + a[a.Length / 2]) / 2;
         }
-        return rows.Where(r => r.Table == table && r.Context == context && r.Metric == metric && r.Hz == hz
-            && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10)
-            .GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Where(x => x.Count() == 1).Select(x => x.Single()).ToArray())
+        var eligible = rows.Where(r => r.Table == table && r.Context == context && r.Metric == metric && r.Hz == hz
+            && !string.IsNullOrWhiteSpace(r.Profile) && r.Metrics.Samples >= hz * 10).ToArray();
+        if (requireEnvironment)
+        {
+            eligible = eligible.Where(r => r.Environment?.Complete == true && r.Attribution?.Role == "playfield-candidate").ToArray();
+            if (eligible.Select(r => r.Environment!.Fingerprint).Distinct().Count() != 1 ||
+                eligible.GroupBy(r => r.Profile).Any(g => g.Select(r => r.Environment!.SettingsHash).Distinct().Count() != 1))
+                return Array.Empty<ProfileEvidence>();
+        }
+        return eligible.GroupBy(r => r.Profile).Select(g => g.GroupBy(r => r.Capture).Where(x => x.Count() == 1).Select(x => x.Single()).ToArray())
             .Where(g => g.Length >= 2)
             .Select(g => new ProfileEvidence(g[0].Profile, g.Length, Median(g.Select(r => r.Metrics.P99Ms)),
-                Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples)), Median(g.Select(r => r.Metrics.AverageFps))))
-            .OrderBy(x => x.MedianSlowRate).ThenBy(x => x.MedianP99).ToArray();
+                Median(g.Select(r => (double)r.Metrics.SlowFrames / r.Metrics.Samples)), Median(g.Select(r => r.Metrics.AverageFps)))
+            { GoalScore = Median(g.Select(r => OptimizationPolicy.Score(r.Metrics,hz,r.Profile == "Baseline" ? 1 : .7,custom ?? OptimizationPolicy.Weights(goal)))) })
+            .OrderByDescending(x => x.GoalScore).ThenBy(x => x.MedianSlowRate).ThenBy(x => x.MedianP99).ToArray();
     }
 }
