@@ -4,8 +4,9 @@ public sealed record MonitorMode(string Device, int Width, int Height, double? R
 public sealed record CaptureEnvironment(string Cpu, string Gpu, string Driver, string VpxVersion,
     string Backend, string TableRevision, string SettingsHash, MonitorMode? Playfield)
 {
-    public string Fingerprint => string.Join("|", Cpu, Gpu, Driver, VpxVersion, Backend, TableRevision,
+    public string PlatformFingerprint => string.Join("|", Cpu, Gpu, Driver, VpxVersion, Backend,
         Playfield?.Device, Playfield?.Width, Playfield?.Height, Playfield?.RefreshHz?.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+    public string Fingerprint => PlatformFingerprint + "|" + TableRevision;
     public bool Complete => new[] {Cpu, Gpu, Driver, VpxVersion, Backend, TableRevision, SettingsHash}
         .All(x => !string.IsNullOrWhiteSpace(x)) && Playfield?.RefreshHz is > 0;
 }
@@ -14,6 +15,10 @@ public sealed record ResourceSample(DateTimeOffset Time, double? CpuPercent, dou
     double? DiskBytesPerSecond, IReadOnlyDictionary<string,double> ProcessCpuPercent)
 {
     public double? CpuMHz { get; init; }
+    public double? CpuTempC { get; init; }
+    public double? GpuTempC { get; init; }
+    public double? GpuMHz { get; init; }
+    public double? GpuPowerW { get; init; }
 }
 public sealed record StreamAssessment(string Role, string Confidence, string Explanation);
 public static class CabinetMeasurement
@@ -48,8 +53,10 @@ public static class CabinetDiagnostics
             result.Add(new("cpu", "Möglicher CPU-Engpass: hohe Auslastung einzelner logischer Kerne bei GPU-Reserve. VPX und Emulation prüfen.", "Possible CPU limit: busy logical cores and GPU headroom. Inspect VPX and emulation."));
         if (poor && Sustained(s => s.VideoDecodePercent, 75))
             result.Add(new("video", "Hohe Videodecodierung parallel zur Messung. PuP-Pack als mögliche Ursache separat testen.", "High video decode during capture. Test PuP pack separately as a possible contributor."));
+        if (Sustained(s => s.CpuTempC, 90) || Sustained(s => s.GpuTempC, 85))
+            result.Add(new("heat", "Hohe gemeldete Temperatur. Taktraten und Herstellerspezifikation prüfen; kein Beweis für Throttling.", "High reported temperature. Check clocks and vendor limits; not proof of throttling."));
         if (Sustained(s => s.RamPercent, 90))
-            result.Add(new("ram", "Hohe RAM-Belegung. Speicherbedarf und Auslagerung prüfen.", "High RAM usage. Inspect memory pressure and paging."));
+            result.Add(new("ram", "Hohe Commit-Auslastung. Speicherbedarf und Auslagerung prüfen.", "High committed-memory utilization. Inspect memory pressure and paging."));
         if (dropped is > 0 && knownDropStates > 0)
             result.Add(new("dropped", $"{dropped}/{knownDropStates} bekannte Presents verworfen; VSync/Present Mode prüfen.", $"{dropped}/{knownDropStates} known presents dropped; inspect VSync/present mode."));
         if (displayLatency is double latency)
