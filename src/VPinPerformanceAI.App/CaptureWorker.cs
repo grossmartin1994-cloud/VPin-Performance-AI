@@ -87,7 +87,7 @@ internal static class CaptureWorker
                 if (!CaptureArguments.DefaultTargets.Contains(targetProcess.ProcessName + ".exe", StringComparer.OrdinalIgnoreCase))
                     throw new InvalidOperationException("PID does not belong to a recognized VPX executable.");
             }
-            var command = CaptureArguments.Build(partial, session, seconds, delay, targets.Count == 0 ? null : targets, pid);
+            var command = CaptureArguments.Build(partial, session, seconds, delay, targets.Count == 0 ? CaptureArguments.DefaultTargets.Concat(CaptureArguments.AuxiliaryTargets) : targets, pid);
             WriteStatus($"Recording / Aufzeichnung: {seconds}s, delay / Vorlauf: {delay}s ({DateTime.Now:g})");
             var start = NewStart(executable, command);
             start.RedirectStandardError = true; start.RedirectStandardOutput = true;
