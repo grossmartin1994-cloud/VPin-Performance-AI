@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>VPinPerformanceAI</AssemblyName>
-    <Version>0.3.0-preview.1</Version>
+    <Version>0.3.0-preview.2</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../VPinPerformanceAI.Core/VPinPerformanceAI.Core.csproj" />
