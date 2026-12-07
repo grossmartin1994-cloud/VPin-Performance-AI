@@ -12,6 +12,9 @@ public sealed record LocalSettings
     public string DmdDevice { get; init; } = "";
     public string JoystickMapping { get; init; } = "";
     public double TargetHz { get; init; } = 60;
+    public bool AutoRefreshHz { get; init; } = true;
+    public OptimizationGoal Goal { get; init; } = OptimizationGoal.Balanced;
+    public GoalWeights CustomWeights { get; init; } = new(.35,.30,.25,.10);
     public string Previous { get; init; } = "LeftShift";
     public string Next { get; init; } = "RightShift";
     public string Confirm { get; init; } = "Return";
