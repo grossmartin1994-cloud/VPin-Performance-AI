@@ -115,4 +115,27 @@ public static class LocalLearning
             { GoalScore = Median(g.Select(r => OptimizationPolicy.Score(r.Metrics,hz,r.Profile == "Baseline" ? 1 : .7,custom ?? OptimizationPolicy.Weights(goal)))) })
             .OrderByDescending(x => x.GoalScore).ThenBy(x => x.MedianSlowRate).ThenBy(x => x.MedianP99).ToArray();
     }
+
+    // Reuse only matched platform evidence; each table counts once. A suggestion is not an automatic configuration change.
+    public static string[] Prioritize(IEnumerable<BenchmarkRow> rows, CaptureEnvironment platform, double hz)
+    {
+        if (!platform.Complete) return Array.Empty<string>();
+        var data = rows.Where(r => r.Environment?.Complete == true &&
+            r.Environment.PlatformFingerprint == platform.PlatformFingerprint &&
+            r.Environment.SettingsHash.Split(':').Last() == platform.SettingsHash.Split(':').Last() &&
+            r.Context.StartsWith("AB:",StringComparison.Ordinal) && r.Metric=="display" && r.Hz==hz).ToArray();
+        var evidence = new List<(string Profile,string Table,double Gain)>();
+        foreach(var group in data.GroupBy(r=>(r.Table,r.Context)))
+        {
+            var ranks=Rank(group,group.Key.Table,group.Key.Context,"display",hz,OptimizationGoal.MaximumPerformance,requireEnvironment:true);
+            var baseline=ranks.FirstOrDefault(r=>r.Profile=="Baseline");
+            if(baseline?.GoalScore is not double start) continue;
+            foreach(var candidate in ranks.Where(r=>r.Profile!="Baseline"&&r.GoalScore.HasValue))
+                evidence.Add((candidate.Profile,group.Key.Table,candidate.GoalScore!.Value-start));
+        }
+        return evidence.GroupBy(x=>x.Profile)
+            .Select(g=>new {Profile=g.Key, Tables=g.GroupBy(x=>x.Table).Select(t=>t.Average(x=>x.Gain)).ToArray()})
+            .Where(x=>x.Tables.Length>=2 && x.Tables.Average()>2 && x.Tables.Count(v=>v>0)>x.Tables.Length/2)
+            .OrderByDescending(x=>x.Tables.Average()).Select(x=>x.Profile).ToArray();
+    }
 }
