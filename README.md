@@ -38,6 +38,16 @@ Capture a session using the free PresentMon console tool (see https://github.com
 
 Official references: https://github.com/vpinball/vpinball/blob/master/docs/FileLayout.md and https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md .
 
+### Neon interface (v0.3.0-preview.2)
+
+- A shared WPF theme with blue/turquoise accents, selected-item focus borders, custom button templates, and a vector pinball/gauge wordmark.
+- A dashboard with real detected CPU, GPU, RAM, playfield resolution, configured target refresh rate and PresentMon status. Latest stored measurement is dated and identified; unknown values are never simulated. On narrow screens the dashboard sidebar collapses to preserve cabinet navigation.
+- Animated frame-delivery score (minimum 120 valid intervals): 60% target FPS attainment (capped at 1), 25% target frame budget / P99 (capped at 1), 15% fraction of intervals not exceeding the slow-frame threshold. It is not a general hardware score, measured visual quality or an input-latency score. No data means no score.
+- Live frame chart and gauge display buffered PresentMon data; saved measurements are labeled separately.
+- A/B comparison bars show median FPS, median P99 and median slow-frame proportion from repeated comparable recordings, with signed percentage changes when the baseline is nonzero. No chart until both profiles have enough evidence. The user still decides whether to retain a candidate.
+- Brief page-transition animations respect Windows animation/high-contrast settings. Backglass and LCD DMD use the same palette and logo and display FPS, P99 and slow-frame share. Auxiliary windows are only visible while the cabinet interface is active; there is no overlay during normal gameplay.
+- Actual Windows visuals, monitor rotation/DPI, and overhead on a physical cabinet still require testing. No new external dependency or online service for the visual redesign.
+
 ### Build and cost guard
 Public repository Windows CI runs on main code changes using standard Windows runners, with concurrency cancellation, a 10-minute job timeout and three-day artifact retention. No paid runner, service or API. Manual builds are also supported. Build locally with .NET 10 SDK on Windows:
 ```powershell
