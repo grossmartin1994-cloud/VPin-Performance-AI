@@ -103,5 +103,36 @@ try
     Require(PerformanceScore.Calculate(stable, 60) is null, "No score for too few frames");
     Require(PerformanceScore.Calculate(healthy, double.NaN) is null, "No score for invalid target");
     Require(ranks[0].MedianFps > ranks[1].MedianFps, "A/B median FPS from stored measurements");
+    var ordered = FrameAnalysis.Calculate(new[] { 16.0, 35.0, 45.0, 16.0, 35.0, 16.0 }, 60);
+    Require(ordered.StutterEpisodes == 2 && ordered.LongestSlowRun == 2 && ordered.SevereFrames == 1, "Ordered slow-frame episodes");
+    Require(ordered.P999Ms == 45 && Math.Abs(ordered.PointOnePercentLowFps - 1000.0/45) < .001, "Tail metrics");
+    var dropCsv = Path.Combine(root, "drops.csv");
+    File.WriteAllLines(dropCsv, new[] {
+        "Application,ProcessID,SwapChainAddress,MsBetweenPresents,MsBetweenDisplayChange,Dropped,MsGPUActive,MsUntilDisplayed,PresentMode,SyncInterval",
+        "VPinballX64.exe,1,0xA,16,16,0,5,10,Hardware,1",
+        "VPinballX64.exe,1,0xA,16,16,1,6,99,Hardware,1"
+    });
+    var dropStream = PresentMonCsv.Read(dropCsv).Single();
+    Require(dropStream.DroppedFrames == 1 && dropStream.KnownDropStates == 2 && dropStream.DisplayIntervals.Count == 1
+        && dropStream.GpuActiveP95Ms == 6 && dropStream.PresentToDisplayP95Ms == 10, "Dropped frames excluded from display/latency");
+    Require(CabinetMeasurement.Assess(dropStream, 2, true, true, false).Role == "unverified-vpx", "Ambiguous streams never silently assigned");
+    Require(CabinetMeasurement.Assess(dropStream, 1, true, false, true).Role == "auxiliary", "Auxiliary stream excluded");
+    var pidArgs = CaptureArguments.Build(output,"VPinPerformanceAI-test",1800,0,processId:123);
+    Require(pidArgs.Contains("--process_id") && pidArgs.Contains("123") && pidArgs.Contains("--terminate_on_proc_exit") && !pidArgs.Contains("--process_name"), "PID-bound session capture");
+    var sensorSamples = Enumerable.Range(0,6).Select(_=>new ResourceSample(DateTimeOffset.UtcNow,40,50,50,98,80,1000,0,new Dictionary<string,double>())).ToArray();
+    Require(CabinetDiagnostics.Analyze(worse,60,sensorSamples,16,null,1,100).Any(x=>x.Code=="gpu"), "GPU advice uses independent evidence");
+    Require(!CabinetDiagnostics.Analyze(worse,60,Array.Empty<ResourceSample>(),16,null,null,0).Any(x=>x.Code=="gpu"), "No invented sensor evidence");
+    var longGood = FrameAnalysis.Calculate(Enumerable.Repeat(1000.0/60,4200),60);
+    var longBad = FrameAnalysis.Calculate(Enumerable.Repeat(25.0,3000),60);
+    var env = new CaptureEnvironment("cpu","gpu","driver","10.8","DX","rev","base:global",new MonitorMode("PF",1920,1080,60));
+    BenchmarkRow Evidence(string id,string profile,FrameMetrics metrics,CaptureEnvironment e) =>
+        Row(id,profile,metrics) with { Metric="display",Environment=e,Attribution=new StreamAssessment("playfield-candidate","probable","test") };
+    var evidence = new[]{ Evidence("x1","Baseline",longGood,env),Evidence("x2","Baseline",longGood,env),
+        Evidence("y1","Candidate",longBad,env with {SettingsHash="candidate:global"}),Evidence("y2","Candidate",longBad,env with {SettingsHash="candidate:global"}) };
+    Require(LocalLearning.Rank(evidence,"table.vpx","same-workload","display",60,requireEnvironment:true).Length==2,"Comparable environments accepted");
+    Require(LocalLearning.Rank(evidence.Append(Evidence("z","Candidate",longBad,env with {Driver="different"})),"table.vpx","same-workload","display",60,requireEnvironment:true).Length==0,"Mixed driver rejected");
+    Require(LocalLearning.Rank(evidence.Append(Evidence("z","Candidate",longBad,env with {SettingsHash="candidate:other"})),"table.vpx","same-workload","display",60,requireEnvironment:true).Length==0,"Global configuration change rejected");
+    Require(OptimizationPolicy.Score(longGood,60,1,OptimizationPolicy.Weights(OptimizationGoal.Balanced)) >
+        OptimizationPolicy.Score(longBad,60,.7,OptimizationPolicy.Weights(OptimizationGoal.Balanced)),"Goal score uses measured evidence");
 }
 finally { Directory.Delete(root, recursive: true); }
