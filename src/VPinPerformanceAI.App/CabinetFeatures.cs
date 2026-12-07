@@ -337,9 +337,22 @@ internal sealed partial class MainWindow
         (T("Benchmark-Historie", "Benchmark history"), HistoryMenu)
     }, path);
 
-    private void CandidateMenu(string path) => Page("candidates", T("Grafik-Testprofil erstellen", "Create graphics test profile"),
-        SafeOptimizer.Candidates.Select(c => ($"{c.Name} • {c.Key} = {c.Value}", (Action)(() => ConfirmCandidate(path, c)))),
-        T("Nur VPX 10.8 mit INI-Overrides. Bestehende Dateien bleiben unverändert.", "VPX 10.8 with INI overrides only. Existing files are unchanged."));
+    private void CandidateMenu(string path)
+    {
+        string[] priority=Array.Empty<string>();
+        try
+        {
+            var rows=Benchmarks.Recent(5000);
+            var reference=rows.FirstOrDefault(r=>string.Equals(r.Table,path,StringComparison.OrdinalIgnoreCase)&&r.Environment?.Complete==true);
+            if(reference?.Environment is { } platform) priority=LocalLearning.Prioritize(rows,platform,EffectiveHz);
+        }
+        catch(Exception) { }
+        Page("candidates", T("Grafik-Testprofil erstellen", "Create graphics test profile"),
+            SafeOptimizer.Candidates.OrderBy(c=>Array.IndexOf(priority,c.Name) is int index && index>=0?index:int.MaxValue)
+                .Select(c => ($"{(priority.Contains(c.Name)?"★ ":"")}{c.Name} • {c.Key} = {c.Value}", (Action)(() => ConfirmCandidate(path, c)))),
+            T("VPX 10.8 mit INI-Overrides. ★ = historische lokale Testempfehlung; aktuelle Hardware/Version prüfen. Keine automatische Änderung.",
+                "VPX 10.8 INI overrides. ★ = historical local test suggestion; verify current hardware/version. No automatic change."));
+    }
 
     private void ConfirmCandidate(string path, OptimizationCandidate candidate) => Page("candidate-confirm", T("Testprofil exportieren?", "Export test profile?"), new (string, Action)[]
     {
