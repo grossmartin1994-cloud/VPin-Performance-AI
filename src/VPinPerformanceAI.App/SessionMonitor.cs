@@ -63,6 +63,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
         // Targets are validated executable names; escape WQL string literals.
         var where = string.Join(" OR ", targetNames.Select(n => "Name = '" + n.Replace("'", "\\'") + "'"));
         using var query = new ManagementObjectSearcher("SELECT Name, ProcessId, CommandLine FROM Win32_Process WHERE " + where);
+        query.Options.Timeout = TimeSpan.FromSeconds(1);
         using var results = query.Get();
         foreach (ManagementObject row in results)
         {
@@ -149,7 +150,7 @@ internal sealed class SessionMonitor(string csv, string captureId, IEnumerable<s
         WriteJson(resourceFile, resources);
         foreach (var s in streams)
         {
-            bool known = CaptureArguments.DefaultTargets.Contains(Path.GetFileName(s.Application),StringComparer.OrdinalIgnoreCase) || observed.ContainsKey(s.ProcessId);
+            bool known = CaptureArguments.DefaultTargets.Contains(Path.GetFileName(s.Application),StringComparer.OrdinalIgnoreCase) || (observed.TryGetValue(s.ProcessId,out var detected) && detected.Any(x=>!string.IsNullOrEmpty(x)));
             string table = known && observed.TryGetValue(s.ProcessId,out var paths) && paths.Count == 1 ? paths.Single() : "";
             bool aux = !known && (s.Application.Contains("PinUP",StringComparison.OrdinalIgnoreCase) || s.Application.Contains("B2S",StringComparison.OrdinalIgnoreCase) || s.Application.Contains("Dmd",StringComparison.OrdinalIgnoreCase));
             var role = CabinetMeasurement.Assess(s,streams.Count(x=>x.ProcessId==s.ProcessId),onPlayfield.Contains(s.ProcessId),known,aux);
