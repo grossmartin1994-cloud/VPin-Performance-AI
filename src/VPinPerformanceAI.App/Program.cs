@@ -21,6 +21,8 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--watch-vpx") { Environment.ExitCode = SessionWatcher.Run(); return; }
+        if (args.Length == 1 && args[0] == "--stop-watch") { Environment.ExitCode = SessionWatcher.RequestStop() ? 0 : 1; return; }
         if (args.Length > 0 && args[0] == "--capture-vpx") { Environment.ExitCode = CaptureWorker.Run(args); return; }
         if (args.Length == 1 && args[0] == "--stop-capture") { Environment.ExitCode = CaptureWorker.RequestStop(); return; }
         using var mutex = new Mutex(true, @"Local\VPinPerformanceAI", out bool first);
@@ -61,7 +63,7 @@ internal sealed partial class MainWindow : Window
         if (!ButtonMap.IsUnique(new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back })
             || new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back }.Any(k => !Enum.TryParse<Key>(k, out var v) || v == Key.None))
             settings = settings with { Previous = "LeftShift", Next = "RightShift", Confirm = "Return", Back = "Escape" };
-        Title = "VPin Performance AI • 0.3.0 Preview 2";
+        Title = "VPin Performance AI • 0.4.0 Preview 1";
         Width = 1200; Height = 820; MinWidth = 480; MinHeight = 400;
         Background = NeonVisuals.Background; Foreground = NeonVisuals.White;
         FontSize = cabinet ? 26 : 17;
@@ -130,6 +132,8 @@ internal sealed partial class MainWindow : Window
         (T("Systemübersicht", "System overview"), ShowHardware),
         (T("Tischverwaltung", "Table library"), ShowTables),
         (T("VPX-Performance aufzeichnen", "Record VPX performance"), CaptureMenu),
+        (T("Automatische Spielmessung", "Automatic session recording"), WatchMenu),
+        (T("Optimierungsziel", "Optimization goal"), GoalMenu),
         (T("Performance-CSV auswerten", "Analyze performance CSV"), CsvMenu),
         (T("Live-Performance", "Live performance"), LiveMenu),
         (T("Benchmark-Historie", "Benchmark history"), HistoryMenu),
@@ -368,6 +372,9 @@ internal sealed partial class MainWindow : Window
             $"P50: {m.MedianMs:F2} ms",
             $"P95: {m.P95Ms:F2} ms",
             $"P99: {m.P99Ms:F2} ms",
+            $"P99.9: {m.P999Ms:F2} ms • 0.1% Low: {m.PointOnePercentLowFps:F2} FPS",
+            $"{T("Ruckler-Episoden", "Slow-frame episodes")}: {m.StutterEpisodes} • {m.EpisodesPerMinute:F1}/min",
+            $"{T("Längste Serie langsamer Frames", "Longest slow-frame run")}: {m.LongestSlowRun}",
             $"{T("Langsame Frames", "Slow frames")} > {m.SlowThresholdMs:F2} ms: {m.SlowFrames}",
             $"{T("Gültige Intervalle", "Valid intervals")}: {m.Samples}",
             $"{T("Ausgeschlossene / fehlende Intervalle", "Excluded / missing intervals")}: {excluded}"
@@ -377,7 +384,7 @@ internal sealed partial class MainWindow : Window
         SetLiveGauge(m, hz, false);
     }
 
-    private void Help() => Page("help", T("Entwicklungsstand 0.3 Preview", "Development status 0.3 Preview"), new (string, Action)[]
+    private void Help() => Page("help", T("Entwicklungsstand 0.4 Preview", "Development status 0.4 Preview"), new (string, Action)[]
     {
         (T("Lokale Daten • Keine Cloud", "Local data • No cloud"), () => status.Text = T("Keine Community-Datenbank.", "No community database.")),
         (T("Automatische Optimierung: Testprofile verfügbar", "Automatic optimization: candidate profiles available"), () => status.Text = T("Keine simulierten Messwerte.", "No simulated measurements."))
