@@ -82,7 +82,7 @@ internal sealed partial class MainWindow
         dashboardGauge = new PerformanceGauge { Height = 185 };
         dashboardGauge.SetMetrics(null, 60, T("FRAME-SCORE", "FRAME SCORE"), T("Keine Messung", "No measurement"), false);
         dashboardBody.Children.Add(dashboardGauge);
-        dashboardBody.Children.Add(NeonVisuals.Text(T("Letzte gespeicherte Messung", "Latest saved measurement"), 12, NeonVisuals.Muted));
+        dashboardBody.Children.Add(NeonVisuals.Text(T("Letzte wahrscheinliche Playfield-Messung", "Latest probable playfield measurement"), 12, NeonVisuals.Muted));
         var tiles = new UniformGrid { Columns = 2 };
         dashboardBody.Children.Add(tiles);
         try
@@ -102,7 +102,7 @@ internal sealed partial class MainWindow
             AddTile(tiles, "PLAYFIELD", screen is null ? "—" : $"{screen.Bounds.Width} × {screen.Bounds.Height}");
             AddTile(tiles, T("ZIEL-FREQUENZ", "TARGET REFRESH"), $"{EffectiveHz:0.##} Hz" + (settings.AutoRefreshHz ? " • Auto" : ""));
             AddTile(tiles, "PRESENTMON", System.IO.File.Exists(settings.PresentMonPath) ? T("Konfiguriert", "Configured") : T("Nicht konfiguriert", "Not configured"));
-            var last = await Task.Run(() => Benchmarks.Recent(1).FirstOrDefault());
+            var last = await Task.Run(() => Benchmarks.Recent(200).FirstOrDefault(r => r.Metric == "display" && r.Attribution?.Role == "playfield-candidate"));
             if (generation != visualGeneration || dashboardGauge is null || dashboardBody is null) return;
             if (last is not null)
             {
