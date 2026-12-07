@@ -26,6 +26,7 @@ internal static class Program
         using var mutex = new Mutex(true, @"Local\VPinPerformanceAI", out bool first);
         if (!first) return;
         var app = new Application();
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/VPinPerformanceAI;component/NeonTheme.xaml", UriKind.Relative) });
         app.Run(new MainWindow(args.Contains("--cabinet", StringComparer.OrdinalIgnoreCase)));
     }
 }
@@ -36,7 +37,7 @@ internal sealed partial class MainWindow : Window
     private readonly SettingsStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VPinPerformanceAI", "settings.json"));
     private LocalSettings settings = new();
     private bool german;
-    private readonly ListBox list = new() { Background = Brush("#182436"), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+    private readonly ListBox list = new() { Background = Brushes.Transparent, Foreground = NeonVisuals.White, BorderThickness = new Thickness(0) };
     private readonly TextBlock heading = new() { FontWeight = FontWeights.Bold, Foreground = Brush("#78C7FF"), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock status = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
     private readonly Button confirm = new();
@@ -60,9 +61,9 @@ internal sealed partial class MainWindow : Window
         if (!ButtonMap.IsUnique(new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back })
             || new[] { settings.Previous, settings.Next, settings.Confirm, settings.Back }.Any(k => !Enum.TryParse<Key>(k, out var v) || v == Key.None))
             settings = settings with { Previous = "LeftShift", Next = "RightShift", Confirm = "Return", Back = "Escape" };
-        Title = "VPin Performance AI • 0.3.0 Preview";
-        Width = 1000; Height = 720; MinWidth = 480; MinHeight = 400;
-        Background = Brush("#101827"); Foreground = Brushes.White;
+        Title = "VPin Performance AI • 0.3.0 Preview 2";
+        Width = 1200; Height = 820; MinWidth = 480; MinHeight = 400;
+        Background = NeonVisuals.Background; Foreground = NeonVisuals.White;
         FontSize = cabinet ? 26 : 17;
         heading.FontSize = cabinet ? 40 : 30;
         var layout = new DockPanel { Margin = new Thickness(24) };
@@ -80,8 +81,7 @@ internal sealed partial class MainWindow : Window
         confirm.Click += (_, _) => Activate(); back.Click += (_, _) => GoBack();
         bottom.Children.Add(controls); layout.Children.Add(bottom);
         list.Margin = new Thickness(0, 18, 0, 0);
-        list.ItemContainerStyle = new Style(typeof(ListBoxItem));
-        list.ItemContainerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(14, 10, 14, 10)));
+        list.ItemContainerStyle = (Style)Application.Current.FindResource(typeof(ListBoxItem));
         list.MouseDoubleClick += (_, _) => Activate();
         layout.Children.Add(list); Content = layout;
         PreviewKeyDown += OnKey;
@@ -94,6 +94,7 @@ internal sealed partial class MainWindow : Window
             SourceInitialized += (_, _) => PlaceCabinet();
         }
         InitializeCabinetFeatures(layout);
+        InitializeNeonLayout(layout);
         Home();
         if (loadError is not null) status.Text = T("Einstellungen konnten nicht geladen werden: ", "Settings could not be loaded: ") + loadError;
         Loaded += (_, _) => list.Focus();
@@ -121,6 +122,7 @@ internal sealed partial class MainWindow : Window
         status.Text = message ?? $"{settings.Previous} / {settings.Next}   •   {settings.Confirm}   •   {settings.Back}";
         confirm.Content = T("Auswählen", "Select"); back.Content = T("Zurück", "Back");
         list.Focus();
+        UpdateNeonPage(id);
     }
 
     private void Home() => Page("home", "VPIN PERFORMANCE AI", new (string, Action)[]
@@ -372,6 +374,7 @@ internal sealed partial class MainWindow : Window
         };
         Page("results", $"{metric} • {hz} Hz", lines.Select(s => (s, (Action)(() => status.Text = s))),
             T("Importierte Messung, kein Live-Benchmark. Langsame Frames sind kein Nachweis eines Engpasses.", "Imported capture, not a live benchmark. Slow frames do not prove a bottleneck."));
+        SetLiveGauge(m, hz, false);
     }
 
     private void Help() => Page("help", T("Entwicklungsstand 0.3 Preview", "Development status 0.3 Preview"), new (string, Action)[]
